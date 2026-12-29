@@ -169,6 +169,16 @@ function note(m) {
 let toastT;
 function showToast(x) { toast = x; render(); clearTimeout(toastT); toastT = setTimeout(() => { toast = null; render(); }, 2600); }
 
+// A round of cheese that gets eaten: the slice left is the time left.
+const pie = (size) => h('div', { class: 'pie ' + size, role: 'timer' }, h('b', {}));
+function timing() {
+  if (animating || !S?.players) return null;
+  const since = performance.now() - stateAt;
+  if (S.phase === 'ready') return S.vote ? { left: Math.max(0, S.vote.left - since), total: RULES.voteMs } : null;
+  const base = { buy: RULES.buyMs, auction: RULES.auctionMs, actions: RULES.actionsMs }[S.phase];
+  return base ? { left: myLeft(), total: base * (S.players[S.you].bonus ? RULES.doubleBonus : 1) } : null;
+}
+
 // ---- panels -------------------------------------------------------------------
 let panel = null; let bidDraft = null; let draft = { to: null, give: [], get: [], cash: 0 };
 function phaseChanged(before) {
@@ -247,14 +257,14 @@ function buyPanel() {
   return h('div', { class: 'panel tall duo' }, deed(s), h('div', { class: 'side' },
     missing > 0 ? h('p', { class: 'alert' }, t('short', { m: fmt(missing) })) : null,
     h('button', { class: 'go', disabled: missing > 0, onclick: () => { unlock(); send({ t: 'buy', yes: true }); } }, t('buy', { m: fmt(price) })),
-    h('button', { onclick: () => send({ t: 'buy', yes: false }) }, t('pass')),
+    h('button', { onclick: () => send({ t: 'buy', yes: false }) }, t('pass')), pie('mid-size'),
     missing > 0 && props(S.you).length ? h('button', { onclick: () => open('deeds') }, t('deeds')) : null));
 }
 function auctionPanel(a) {
   const min = BOARD[a.s].price; const max = me().cash; bidDraft ??= min;
   const step = (d) => { bidDraft = Math.max(min, Math.min(max, bidDraft + d)); render(); };
   const rivals = a.who.filter((i) => i !== S.you).map(who).join(', ');
-  return h('div', { class: 'panel' }, h('div', { class: 'head' }, h('h2', {}, nameOf(a.s)), h('b', {}, fmt(min))), h('p', { class: 'small' }, t('rival', { p: rivals })),
+  return h('div', { class: 'panel' }, h('div', { class: 'head' }, h('h2', {}, nameOf(a.s), h('div', { class: 'small dim' }, fmt(min))), pie('mid-size')), h('p', { class: 'small' }, t('rival', { p: rivals })),
     a.my != null ? h('p', { class: 'info' }, t('bidSent', { m: fmt(a.my) })) : [
       h('div', { class: 'step' }, [-50].map((d) => h('button', { onclick: () => step(d) }, '−' + fmt(-d))), h('b', {}, fmt(bidDraft)), [10, 50, 100].map((d) => h('button', { onclick: () => step(d) }, '+' + fmt(d)))),
       h('div', { class: 'row' }, h('button', { onclick: () => send({ t: 'bid', amount: 0 }) }, t('giveUp')), h('button', { class: 'go', onclick: () => send({ t: 'bid', amount: bidDraft }) }, t('bid', { m: fmt(bidDraft) })))]);
@@ -343,7 +353,7 @@ function status() {
 function game() {
   const p = me(); const act = S.phase === 'actions' && !animating; const ready = S.seats[S.you].ready; const out = [];
   out.push(h('div', { class: 'top' },
-    h('div', { class: 'phase' }, h('b', {}, t('ph_' + (animating ? 'roll' : S.phase))), h('span', {}, `${S.round}/${S.opts.rounds}`, h('span', { id: 'secs' })), h('i', { id: 'time' })),
+    h('div', { class: 'phase' }, timing() ? pie('big') : null, h('div', {}, h('b', {}, t('ph_' + (animating ? 'roll' : S.phase))), h('span', {}, `${S.round}/${S.opts.rounds}`))),
     h('div', { class: 'chips' }, S.players.map((q, i) => { const s = S.seats[i]; const d = deltas?.[i]; const jail = q.jail && !animating;
       const tag = q.out ? t('bust') : s.auto ? t('auto') : jail ? `${t('jailShort')} ${q.jail}` : ready_(i) ? '✓' : '';
       return h('div', { class: 'chip' + (q.out ? ' out' : ''), style: { '--c': color(i) } }, h('div', { class: 'n' }, h('b', {}, who(i)), tag ? h('em', {}, tag) : null), h('div', { class: 'm' }, fmt(shown?.[i] ?? q.cash), d && !animating ? h('span', { class: 'd ' + (d > 0 ? 'up' : 'down') }, (d > 0 ? '+' : '−') + fmt(Math.abs(d))) : null), bubbles[i] ? h('div', { class: 'bubble' }, bubbles[i]) : null); })),
@@ -384,15 +394,22 @@ function render() {
   if (scroll) { const s = ui.querySelector('.panel,.home'); if (s) s.scrollTop = scroll; }
   clock();
 }
-let wasLate = false;
+let wasLate = false; let lastTick = 0;
 function clock() {
-  const bar = el('time'); if (!bar || !S) return;
-  const timed = !animating && ['buy', 'auction', 'actions'].includes(S.phase); const left = myLeft();
-  const total = { buy: RULES.buyMs, auction: RULES.auctionMs, actions: RULES.actionsMs }[S.phase] * (S.players?.[S.you].bonus ? RULES.doubleBonus : 1);
-  bar.style.transform = `scaleX(${timed ? Math.min(1, left / total) : 0})`; el('secs').textContent = timed ? ` · ${Math.ceil(left / 1000)} s` : '';
-  const late = timed && S.phase === 'actions' && left <= 0; if (late !== wasLate) { wasLate = late; render(); }
+  if (!S?.players) return;
+  const x = timing(); const secs = x ? Math.ceil(x.left / 1000) : 0;
+  // Five seconds from the end it turns red, pulses and ticks, but only if I still have something to do.
+  const busy = x && canDecide() && !S.seats[S.you].ready && !(S.phase === 'buy' && (S.buy.my !== null || !S.buy.deciders.includes(S.you))) && !(S.phase === 'auction' && !S.auctions.some((a) => a.who.includes(S.you) && a.my === null));
+  const hot = secs <= 5;
+  for (const p of ui.querySelectorAll('.pie')) {
+    const f = x ? Math.min(1, x.left / x.total) : 0;
+    p.style.setProperty('--f', f.toFixed(4)); p.classList.toggle('hot', !!x && hot); p.classList.toggle('warm', !!x && !hot && f < 0.5); p.classList.toggle('beat', !!busy && hot && secs > 0);
+    if (p.firstChild.textContent !== String(secs)) p.firstChild.textContent = secs;
+  }
+  if (secs !== lastTick) { lastTick = secs; if (busy && hot && secs > 0) play.tick(); }
+  const late = !!x && S.phase === 'actions' && x.left <= 0; if (late !== wasLate) { wasLate = late; render(); }
 }
-setInterval(clock, 150);
+setInterval(clock, 50);
 addEventListener('resize', () => { lastHtml = ''; render(); });
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && panel) { panel = null; table?.highlight(null); render(); } });
 

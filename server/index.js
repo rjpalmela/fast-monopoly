@@ -92,7 +92,11 @@ wss.on('connection', (ws) => {
     try { room.handle(i, m); } catch (e) { console.error('message failed', m.t, e); }
   });
 
-  ws.on('close', () => { if (room && index() >= 0) { room.detach(index(), send); room.flush(); } });
+  const opened = Date.now();
+  ws.on('close', (why) => {
+    console.log(`closed code=${why} after=${Math.round((Date.now() - opened) / 1000)}s seat=${room ? index() : '-'} phase=${room?.phase ?? '-'}`);
+    if (room && index() >= 0) { room.detach(index(), send); room.flush(); }
+  });
 });
 
 setInterval(() => {
