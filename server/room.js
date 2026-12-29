@@ -158,18 +158,39 @@ export class Room {
   mayStart(i) {
     return this.phase === 'actions' && this.canAct(i) && this.now() <= this.personalDeadline(i, this.rules.actionsMs) + 300;
   }
-  propose(i, raw) {
-    if (!this.mayStart(i) && !this.seats[i].ai) return;
+  // A counter-offer answers an offer, so it is allowed after time is up too.
+  propose(i, raw, parent = null) {
+    if (!parent && !this.mayStart(i) && !this.seats[i].ai) return;
     const list = (l) => (Array.isArray(l) ? [...new Set(l.filter((s) => Number.isInteger(s) && s >= 0 && s < 40 && isProp(s)))] : []);
     const cash = Math.round(Number(raw.cash) / 5) * 5;
     const t = { from: i, to: Number(raw.to), give: list(raw.give), get: list(raw.get), cash: Number.isFinite(cash) ? cash : 0 };
+    if (parent) t.to = parent.from;
     if (!Number.isInteger(t.to) || this.g.tradeError(t) || this.seats[t.to].auto) return void this.seats[i].send?.({ t: 'note', k: 'badTrade' });
-    this.trades = this.trades.filter((x) => !(x.from === i && x.to === t.to));
-    t.id = ++this.tradeId; t.until = this.now() + 20000;
+    this.trades = this.trades.filter((x) => x !== parent && !(x.from === i && x.to === t.to));
+    t.id = ++this.tradeId; t.until = this.now() + this.rules.offerMs; t.n = parent ? parent.n + 1 : 0;
+    if (parent) this.note('countered', { trade: { from: t.from, to: t.to } });
     this.trades.push(t); this.dirty = true;
     const q = this.seats[t.to];
-    if (q.ai) this.later(1500 + this.rng() * 2500, () => this.answer(t.to, t.id, ai.acceptsTrade(this.g, t.to, q.ai, t)));
+    if (q.ai) this.later(1500 + this.rng() * 2500, () => this.aiAnswer(t.to, t.id));
     else q.ready = false; // an offer deserves a look
+  }
+  aiAnswer(i, id) {
+    const t = this.trades.find((x) => x.id === id); if (!t || this.phase !== 'actions') return;
+    const kind = this.seats[i].ai; const yes = ai.acceptsTrade(this.g, i, kind, t);
+    const c = !yes && t.n < this.rules.maxCounters && !this.g.tradeError(t) ? ai.counterTrade(this.g, i, kind, t) : null;
+    if (c) this.propose(i, c, t); else this.answer(i, id, yes);
+  }
+  // Someone is writing a counter-offer: keep the original on the table, once.
+  hold(i, id) {
+    const t = this.trades.find((x) => x.id === id && x.to === i);
+    if (!t || t.held || !this.canAct(i) || t.n >= this.rules.maxCounters) return;
+    t.held = true; t.until = this.now() + this.rules.counterMs; this.dirty = true;
+  }
+  counter(i, m) {
+    const t = this.trades.find((x) => x.id === m.id && x.to === i);
+    if (this.phase !== 'actions' || !this.canAct(i)) return;
+    if (!t || t.n >= this.rules.maxCounters) return void this.seats[i].send?.({ t: 'note', k: 'badTrade' });
+    this.propose(i, m, t);
   }
   answer(i, id, yes) {
     const t = this.trades.find((x) => x.id === id);
@@ -246,12 +267,13 @@ export class Room {
       if (n !== this.trades.length) this.dirty = true;
       const base = this.began + this.rules.actionsMs;
       const working = this.active().filter((i) => !this.seats[i].ready && (t < base || this.g.players[i].bonus));
-      if (due || (!working.length && !this.trades.length)) {
+      // Humans are done early: let the computers have their turn at once instead of being skipped.
+      if (!working.length && !due) for (const p of this.g.alive()) if (this.seats[p.i].ai && !this.seats[p.i].ready) this.aiTurn(p.i);
+      // A deal already on the table may finish after time is up; nothing new can start.
+      const pending = this.active().some((i) => !this.seats[i].ready && (t < base || this.g.players[i].bonus));
+      if ((due || !pending) && !this.trades.length) {
         for (const p of this.g.alive()) if (this.seats[p.i].ai && !this.seats[p.i].ready) this.aiManage(p.i);
         this.endActions();
-      } else if (!working.length && t < base) {
-        // All humans are done: do not make them watch the computers think.
-        for (const p of this.g.alive()) if (this.seats[p.i].ai && !this.seats[p.i].ready) this.aiTurn(p.i);
       }
     } else if (this.phase === 'ready') {
       const w = this.waiting();
@@ -285,6 +307,7 @@ export class Room {
     v.round = g.round;
     v.players = g.players.map(({ cash, pos, jail, pass, bonus, out, doubles }, k) => ({ cash, pos, jail, pass, bonus, out, doubles, worth: g.netWorth(k) }));
     v.owner = g.owner; v.houses = g.houses; v.mort = g.mort;
+    v.talks = this.trades.map((x) => [x.from, x.to]);
     v.trades = this.trades.filter((x) => x.from === i || x.to === i).map((x) => ({ ...x, left: x.until - t }));
     if (['buy', 'auction', 'actions'].includes(this.phase)) {
       const ms = { buy: this.rules.buyMs, auction: this.rules.auctionMs, actions: this.rules.actionsMs }[this.phase];
@@ -327,6 +350,8 @@ export class Room {
         else if (m.t === 'bid') this.bid(i, m.amount);
         else if (m.t === 'op') this.manage(i, m.op, m.s);
         else if (m.t === 'trade') this.propose(i, m);
+        else if (m.t === 'counter') this.counter(i, m);
+        else if (m.t === 'hold') this.hold(i, m.id);
         else if (m.t === 'answer') this.answer(i, m.id, m.yes);
         else if (m.t === 'ready') this.setReady(i, m.on);
         else if (m.t === 'vote') this.castVote(i, m.go);

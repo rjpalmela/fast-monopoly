@@ -72,6 +72,20 @@ export function acceptsTrade(g, i, persona, t) {
   return tradeGain(g, i, persona, t).mine > size * st.margin + 5;
 }
 
+// Same deeds, different money: the least this player would take, plus a little.
+export function counterTrade(g, i, persona, t) {
+  const st = PERSONAS[persona]; const other = g.players[t.from];
+  const c = { from: i, to: t.from, give: t.get, get: t.give, cash: -t.cash };
+  const list = [...c.give, ...c.get].reduce((a, s) => a + BOARD[s].price, 0);
+  const target = list * (st.margin + 0.04 + g.rng() * 0.08) + 15;
+  const now = tradeGain(g, i, persona, c);
+  c.cash = Math.floor((c.cash + now.mine - target) / 10) * 10;
+  if (c.cash === -t.cash || (c.cash < 0 && other.cash < -c.cash)) return null;
+  // Do not insult people: the other side must not lose too much by it.
+  if (tradeGain(g, i, persona, c).theirs < -list * 0.35) return null;
+  return acceptsTrade(g, i, persona, c) ? c : null;
+}
+
 export function proposeTrade(g, i, persona, skip = () => false) {
   const st = PERSONAS[persona]; const me = g.players[i];
   if (me.jail || me.out) return null;

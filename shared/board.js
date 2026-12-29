@@ -16,6 +16,9 @@ export const RULES = {
   doubleBonus: 1.5,
   waitMs: 30000,
   voteMs: 10000,
+  offerMs: 20000, // to answer a deal; writing a counter-offer gives a fresh 30 s once
+  counterMs: 30000,
+  maxCounters: 4,
 };
 
 export const JAIL_POS = 10;

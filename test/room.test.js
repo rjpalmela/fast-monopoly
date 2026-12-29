@@ -83,3 +83,30 @@ test('garbage from a client changes nothing', () => {
   for (const m of [{ t: 'op', op: 'settle' }, { t: 'op', op: 'constructor' }, { t: 'op', op: 'build', s: 'x' }, { t: 'trade', to: 9, give: 'a', get: null }, { t: 'trade', to: 1, give: [1], get: [], cash: 'x' }, { t: 'bid', amount: -5 }, { t: 'answer', id: 77, yes: true }, { t: 'say', phrase: 'hack' }, {}]) r.handle(0, m);
   run(500); assert.equal(r.g.owner.filter((o) => o >= 0).length, 0);
 });
+
+function deal(n = 2) {
+  const x = table(n); const { r } = x;
+  r.start(); r.g.owner.fill(-1); r.g.owner[1] = 0; r.g.owner[3] = 1; r.g.owner[6] = 1;
+  r.g.players.forEach((p) => { p.jail = 0; p.bonus = false; p.cash = 1000; });
+  r.startActions(); r.jobs = []; return x;
+}
+test('counter-offer replaces the offer and swaps the roles', () => {
+  const { r } = deal();
+  r.handle(0, { t: 'trade', to: 1, give: [1], get: [3], cash: 0 });
+  const id = r.trades[0].id;
+  r.handle(0, { t: 'counter', id, give: [1], get: [3], cash: 5 }); assert.equal(r.trades[0].id, id); // not one's own
+  r.handle(1, { t: 'counter', id, to: 3, give: [3], get: [1], cash: -100 });
+  assert.equal(r.trades.length, 1); assert.deepEqual([r.trades[0].from, r.trades[0].to, r.trades[0].n], [1, 0, 1]);
+  r.handle(0, { t: 'answer', id: r.trades[0].id, yes: true });
+  assert.deepEqual([r.g.owner[1], r.g.owner[3], r.g.players[0].cash, r.g.players[1].cash], [1, 0, 900, 1100]);
+});
+test('a deal on the table may finish after time is up, but not go on for ever', () => {
+  const { r, run } = deal();
+  run(29500); r.handle(0, { t: 'trade', to: 1, give: [1], get: [], cash: -50 }); run(1500);
+  assert.equal(r.phase, 'actions');
+  r.handle(1, { t: 'trade', to: 0, give: [3], get: [], cash: -50 }); assert.equal(r.trades.length, 1);
+  r.handle(1, { t: 'hold', id: r.trades[0].id }); run(25000); assert.equal(r.trades.length, 1);
+  let who = 1;
+  for (let k = 0; k < 6; k++) { const x = r.trades[0]; r.handle(who, { t: 'counter', id: x.id, give: who ? [] : [1], get: who ? [1] : [], cash: who ? 60 + k : -90 }); if (r.trades[0] !== x) who = 1 - who; }
+  assert.equal(r.trades[0].n, 4); run(21000); assert.equal(r.phase, 'ready');
+});

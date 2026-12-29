@@ -16,11 +16,54 @@ const el = (id) => document.getElementById(id);
 const ui = el('ui');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Handlers live in a table on the element, so an update can swap them without
+// replacing the element itself.
+function listen(e, type) {
+  if (e._types?.has(type)) return;
+  (e._types ??= new Set()).add(type);
+  e.addEventListener(type, (ev) => {
+    // An offer that has only just popped up must not catch a tap meant for what was there before.
+    const p = e.closest('.deal'); if (type === 'click' && ev.isTrusted && p?._born && performance.now() - p._born < 450) return;
+    e._on?.[type]?.(ev);
+  });
+}
+// Update the page in place. A button keeps its element while its label is the
+// same, so a tap survives anything else changing on the table meanwhile.
+function keyed(parent) {
+  const n = {};
+  return [...parent.childNodes].map((c) => {
+    const base = c._k ?? c.id ?? '';
+    const name = base !== '' ? `${c.nodeName}:${base}` : c.nodeName === 'BUTTON' ? `BUTTON=${c.textContent}` : c.nodeName;
+    n[name] = (n[name] ?? 0) + 1; return [`${name}#${n[name]}`, c];
+  });
+}
+function morph(old, next) {
+  if (old.nodeType === 3) { if (old.data !== next.data) old.data = next.data; return; }
+  for (const a of [...old.attributes]) if (!next.hasAttribute(a.name) && !(a.name === 'style' && old.classList.contains('pie'))) old.removeAttribute(a.name);
+  const pie = old.classList.contains('pie') && next.classList.contains('pie');
+  for (const a of next.attributes) if (!pie && old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+  old._on = next._on; for (const type of Object.keys(next._on ?? {})) listen(old, type);
+  if (pie) return;
+  if (old.nodeName === 'INPUT') { if (old.type === 'checkbox') old.checked = next.checked; return; }
+  children(old, next);
+  if (old.nodeName === 'SELECT' && old.value !== next.value) old.value = next.value;
+}
+function children(old, next) {
+  const have = new Map(keyed(old)); const want = keyed(next); let at = old.firstChild;
+  for (const [k, n] of want) {
+    let o = have.get(k);
+    if (o && o._keep === n._keep) { have.delete(k); if (!o._keep) morph(o, n); }
+    else { o = n; if (n.classList?.contains('deal')) n._born = performance.now(); }
+    if (o === at) at = at.nextSibling; else old.insertBefore(o, at);
+  }
+  for (const o of have.values()) o.remove();
+}
 function h(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
     if (v == null || v === false) continue;
-    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    if (k === 'k') e._k = v;
+    else if (k.startsWith('on')) { (e._on ??= {})[k.slice(2)] = v; listen(e, k.slice(2)); }
     else if (k === 'style') for (const [p, x] of Object.entries(v)) e.style.setProperty(p, x);
     else if (k === 'value' || k === 'checked' || k === 'disabled') { e[k] = v; if (k !== 'value') e.setAttribute(k, ''); }
     else e.setAttribute(k, v === true ? '' : v);
@@ -161,7 +204,7 @@ function note(m) {
   const v = { p: m.i != null ? who(m.i) : '', s: m.s != null ? nameOf(m.s) : '', m: m.amt != null ? fmt(m.amt) : '' };
   if (m.k === 'badTrade') return showToast(t('badTrade'));
   if (m.k === 'auction') log(t('n_auction', { s: v.s, l: m.bids.map((b) => `${who(b.i)} ${fmt(b.amt)}`).join(', ') || '–' }), m.winner);
-  else if (m.k === 'traded' || m.k === 'refused') { log(t('n_' + m.k, { p: who(m.trade.from), q: who(m.trade.to) }), m.k === 'traded' ? m.trade.from : m.trade.to); if (m.k === 'traded') play.buy(); }
+  else if (['traded', 'refused', 'countered'].includes(m.k)) { log(t('n_' + m.k, { p: who(m.trade.from), q: who(m.trade.to) }), m.k === 'refused' ? m.trade.to : m.trade.from); if (m.k === 'traded') play.buy(); }
   else if (m.k === 'pass' || m.k === 'payJail') log(t('n_free', v), m.i);
   else { log(t('n_' + m.k, v), m.i); if (m.k === 'bought' || (m.k === 'build' && m.i === S.you)) play.buy(); }
   render();
@@ -185,7 +228,7 @@ function phaseChanged(before) {
   bidDraft = null;
   if (S.phase === 'over' && before?.phase !== 'over') { setTimeout(() => play.win(), 200); panel = null; }
   if (S.phase === 'lobby') { panel = null; if (before && before.phase !== 'lobby') demoTable(); }
-  if (S.phase !== 'actions') { if (panel?.k === 'trade') panel = null; if (panel?.k === 'deeds' && S.phase !== 'buy') panel = null; }
+  if (S.phase !== 'actions') { draft.counter = null; if (panel?.k === 'trade') panel = null; if (panel?.k === 'deeds' && S.phase !== 'buy') panel = null; }
   if (!animating) phaseView();
 }
 function phaseView() {
@@ -240,7 +283,7 @@ const closeB = () => h('button', { class: 'x', 'aria-label': t('close'), onclick
 function deedsPanel() {
   const l = props(S.you).sort((a, b) => ownsSet(S.you, b) - ownsSet(S.you, a) || a - b);
   return h('div', { class: 'panel tall' }, h('div', { class: 'head' }, h('h2', {}, t('deeds')), closeB()),
-    l.length ? l.map((s) => h('div', { class: 'prop', style: { '--g': groupColor(s) } }, h('b', {}, nameOf(s), h('div', { class: 'dim' }, S.mort[s] ? t('mortgaged') : S.houses[s] === 5 ? t('tower') : S.houses[s] === 1 ? t('house1') : S.houses[s] ? t('houses', { n: S.houses[s] }) : fmt(BOARD[s].price))), propButtons(s))) : h('p', { class: 'dim' }, t('noDeeds')));
+    l.length ? l.map((s) => h('div', { class: 'prop', k: s, style: { '--g': groupColor(s) } }, h('b', {}, nameOf(s), h('div', { class: 'dim' }, S.mort[s] ? t('mortgaged') : S.houses[s] === 5 ? t('tower') : S.houses[s] === 1 ? t('house1') : S.houses[s] ? t('houses', { n: S.houses[s] }) : fmt(BOARD[s].price))), propButtons(s))) : h('p', { class: 'dim' }, t('noDeeds')));
 }
 function spacePanel(s) {
   if (!isProp(s)) return h('div', { class: 'panel' }, h('div', { class: 'head' }, h('h2', {}, nameOf(s)), closeB()));
@@ -270,42 +313,69 @@ function auctionPanel(a) {
       h('div', { class: 'row' }, h('button', { onclick: () => send({ t: 'bid', amount: 0 }) }, t('giveUp')), h('button', { class: 'go', onclick: () => send({ t: 'bid', amount: bidDraft }) }, t('bid', { m: fmt(bidDraft) })))]);
 }
 function tradePanel() {
-  const partners = [0, 1, 2, 3].filter((i) => i !== S.you && alive(i) && !S.players[i].jail && !S.seats[i].auto);
+  const partners = [0, 1, 2, 3].filter((i) => i !== S.you && (!draft.counter || i === draft.to) && alive(i) && !S.players[i].jail && !S.seats[i].auto);
   if (!partners.includes(draft.to)) { draft.to = null; draft.get = []; }
   draft.give = draft.give.filter((s) => S.owner[s] === S.you && !setBuilt(s)); draft.get = draft.get.filter((s) => S.owner[s] === draft.to && !setBuilt(s));
   const toggle = (list, s) => { const i = list.indexOf(s); if (i < 0) list.push(s); else list.splice(i, 1); render(); };
-  const col = (title, i, list) => h('div', {}, h('b', {}, title), props(i).filter((s) => !setBuilt(s)).map((s) => h('button', { class: 'pick' + (list.includes(s) ? ' on' : ''), 'aria-pressed': String(list.includes(s)), style: { '--g': groupColor(s) }, onclick: () => toggle(list, s) }, nameOf(s) + (S.mort[s] ? ' · ' + t('mortgaged') : ''))));
+  const col = (title, i, list) => h('div', {}, h('b', {}, title), props(i).filter((s) => !setBuilt(s)).map((s) => h('button', { k: s, class: 'pick' + (list.includes(s) ? ' on' : ''), 'aria-pressed': String(list.includes(s)), style: { '--g': groupColor(s) }, onclick: () => toggle(list, s) }, nameOf(s), h('small', {}, fmt(BOARD[s].price) + (S.mort[s] ? ' · ' + t('mortgaged') : '')))));
   const max = Math.max(0, me().cash); const min = draft.to == null ? 0 : -Math.max(0, S.players[draft.to].cash);
   const step = (d) => { draft.cash = Math.max(min, Math.min(max, draft.cash + d)); render(); };
-  return h('div', { class: 'panel tall' }, h('div', { class: 'head' }, h('h2', {}, t('trade')), closeB()),
-    partners.length ? h('div', { class: 'seg' }, partners.map((i) => h('button', { class: draft.to === i ? 'on' : null, onclick: () => { if (draft.to !== i) { draft.to = i; draft.get = []; draft.cash = 0; } render(); } }, who(i)))) : h('p', {}, t('nobody')),
+  return h('div', { class: 'panel tall' }, h('div', { class: 'head' }, h('h2', {}, draft.counter ? t('counterTo', { p: who(draft.to ?? 0) }) : t('trade')), draft.counter ? pie('mid-size offer') : null, closeB()),
+    inbox().filter((x) => x.id !== draft.counter).slice(0, 1).map((x) => h('button', { k: 'peek', class: 'peek', style: { '--c': color(x.from) }, onclick: () => { panel = null; draft.counter = null; render(); } }, t(x.n ? 'offerBack' : 'offer', { p: who(x.from) }))),
+    draft.counter ? null : partners.length ? h('div', { class: 'seg' }, partners.map((i) => h('button', { class: draft.to === i ? 'on' : null, onclick: () => { if (draft.to !== i) { draft.to = i; draft.get = []; draft.cash = 0; } render(); } }, who(i)))) : h('p', {}, t('nobody')),
     draft.to == null ? (partners.length ? h('p', { class: 'dim' }, t('tradeHint')) : null) : [
       h('div', { class: 'cols' }, col(t('give'), S.you, draft.give), col(t('get'), draft.to, draft.get)),
       h('div', { class: 'foot' }, h('div', { class: 'step' }, [-100, -10].map((d) => h('button', { onclick: () => step(d) }, '−' + fmt(-d))), h('b', {}, draft.cash ? h('small', {}, draft.cash > 0 ? t('give') : t('get')) : h('small', {}, t('money')), fmt(Math.abs(draft.cash))), [10, 100].map((d) => h('button', { onclick: () => step(d) }, '+' + fmt(d)))),
-      h('button', { class: 'go', disabled: !(draft.give.length + draft.get.length), onclick: () => { send({ t: 'trade', ...draft }); panel = null; render(); } }, t('propose')))]);
+      h('button', { class: 'go', disabled: !(draft.give.length + draft.get.length), onclick: () => { send({ ...draft, t: draft.counter ? 'counter' : 'trade', id: draft.counter }); panel = null; draft = { to: null, give: [], get: [], cash: 0 }; render(); } }, t('propose')))]);
 }
-function sideText(list, cash) { const l = list.map(nameOf); if (cash > 0) l.push(fmt(cash)); return l.length ? l.join(' + ') : t('nothing'); }
-function offerPanel(x) {
-  const mine = x.from === S.you;
-  const give = mine ? sideText(x.give, x.cash) : sideText(x.get, -x.cash); const get = mine ? sideText(x.get, -x.cash) : sideText(x.give, x.cash);
-  const poor = !mine && x.cash < 0 && me().cash < -x.cash;
-  return h('div', { class: 'panel tall' }, h('h2', {}, t(mine ? 'sent' : 'offer', { p: who(mine ? x.to : x.from) })),
-    h('div', { class: 'cols' }, h('div', { class: 'info' }, h('b', {}, t('give')), h('span', {}, give)), h('div', { class: 'info' }, h('b', {}, t('get')), h('span', {}, get))),
-    mine ? h('button', { onclick: () => send({ t: 'answer', id: x.id, yes: false }) }, t('cancel')) : h('div', { class: 'row' }, h('button', { onclick: () => send({ t: 'answer', id: x.id, yes: false }) }, t('refuse')), h('button', { class: 'go', disabled: poor, onclick: () => send({ t: 'answer', id: x.id, yes: true }) }, t('accept'))));
+// One side of a deal: a coloured deed per property, then the money on its own line.
+function dealSide(title, list, cash, giver, taker, x) {
+  const after = (o) => (x.give.includes(o) ? x.to : x.get.includes(o) ? x.from : S.owner[o]);
+  const closed = new Set();
+  const tag = (s) => {
+    const set = setOf(s);
+    if (BOARD[s].type !== 'street' || closed.has(set[0]) || !set.every((o) => after(o) === taker)) return null;
+    closed.add(set[0]);
+    return h('small', { class: taker === S.you ? 'up' : 'down' }, taker === S.you ? t('closesYou') : t('closesThem', { p: who(taker) }));
+  };
+  const total = list.reduce((a, s) => a + BOARD[s].price, 0);
+  return h('div', { class: 'side-deal' }, h('b', {}, title),
+    cash > 0 ? h('div', { class: 'bill' }, fmt(cash)) : null,
+    [...list].sort((a, b) => a - b).map((s) => h('div', { class: 'mini', style: { '--g': groupColor(s) } }, h('span', {}, nameOf(s)), h('small', {}, fmt(BOARD[s].price) + (S.mort[s] ? ' · ' + t('mortgaged') : '')), tag(s))),
+    !list.length && cash <= 0 ? h('p', { class: 'dim' }, t('nothing')) : null,
+    list.length > 1 ? h('small', { class: 'dim' }, `${t('listed')}: ${fmt(total)}`) : null);
+}
+// Replies to my own offers come first, then the ones about to run out.
+const inbox = () => (S.trades ?? []).filter((x) => x.to === S.you).sort((a, b) => (b.n > 0) - (a.n > 0) || a.left - b.left);
+function offerPanel(x, more = 0) {
+  const mine = x.from === S.you; const them = mine ? x.to : x.from;
+  const give = mine ? x.give : x.get; const get = mine ? x.get : x.give; const pay = mine ? x.cash : -x.cash;
+  const poor = !mine && pay > 0 && me().cash < pay;
+  const counter = () => { draft = { to: them, give: [...give], get: [...get], cash: pay, counter: x.id }; panel = { k: 'trade' }; send({ t: 'hold', id: x.id }); render(); };
+  const title = mine ? t(x.held ? 'holding' : 'sent', { p: who(them) }) : t(x.n ? 'offerBack' : 'offer', { p: who(them) });
+  return h('div', { class: 'panel tall deal', k: 'offer-' + x.id }, h('div', { class: 'head' }, h('h2', {}, title, more ? h('div', { class: 'small dim' }, t('moreOffers', { n: more })) : null), pie('mid-size offer')),
+    h('div', { class: 'cols' }, dealSide(t('give'), give, pay, S.you, them, x), dealSide(t('get'), get, -pay, them, S.you, x)),
+    h('div', { class: 'foot plain' }, mine ? h('button', { onclick: () => send({ t: 'answer', id: x.id, yes: false }) }, t('cancel')) : [
+      h('button', { onclick: () => send({ t: 'answer', id: x.id, yes: false }) }, t('refuse')),
+      x.n < RULES.maxCounters ? h('button', { onclick: counter }, t('counter')) : null,
+      h('button', { class: 'go', disabled: poor, onclick: () => send({ t: 'answer', id: x.id, yes: true }) }, t('accept'))]));
 }
 const sayPanel = () => h('div', { class: 'panel tall' }, h('div', { class: 'head' }, h('h2', {}, t('say')), closeB()), h('div', { class: 'cols' }, ['nice', 'thanks', 'more', 'nodeal', 'hurry', 'ouch', 'wc', 'gg'].map((q) => h('button', { onclick: () => { send({ t: 'say', phrase: q }); panel = null; render(); } }, t('q_' + q)))));
 
 function mainPanel() {
   if (animating || S.phase === 'over') return null;
   if (S.seats[S.you].auto && alive(S.you)) return h('div', { class: 'panel' }, h('p', {}, t('autoYou')), h('button', { class: 'go', onclick: () => send({ t: 'back' }) }, t('back')));
-  const offer = S.trades?.find((x) => x.to === S.you); if (offer) return offerPanel(offer);
+  if (draft.counter && !S.trades?.some((x) => x.id === draft.counter)) { draft.counter = null; if (panel?.k === 'trade' && !canStart()) panel = null; }
+  if (panel?.k === 'trade' && draft.counter && S.phase === 'actions') return tradePanel();
+  const offers = inbox();
+  if (panel?.k === 'trade' && canStart()) return tradePanel();
+  if (offers.length) return offerPanel(offers[0], offers.length - 1);
   if (S.phase === 'buy' && S.buy.deciders.includes(S.you) && S.buy.my === null && panel?.k !== 'deeds') return buyPanel();
   const auc = S.phase === 'auction' && S.auctions.find((a) => a.who.includes(S.you)); if (auc) return auctionPanel(auc);
   if (S.vote && S.seats[S.you].ready && canDecide() && !S.vote.done.includes(S.you)) return h('div', { class: 'panel' }, h('h2', {}, t('voteQ', { p: S.waiting.map(who).join(', ') })), h('div', { class: 'row' }, h('button', { onclick: () => send({ t: 'vote', go: false }) }, t('voteWait')), h('button', { class: 'go', onclick: () => send({ t: 'vote', go: true }) }, t('voteGo'))));
   if (panel?.k === 'space') return spacePanel(panel.s);
   if (panel?.k === 'deeds') return deedsPanel();
   if (panel?.k === 'say') return sayPanel();
-  if (panel?.k === 'trade' && canStart()) return tradePanel();
   const sent = S.trades?.find((x) => x.from === S.you); if (sent) return offerPanel(sent);
   return null;
 }
@@ -324,7 +394,7 @@ let nameDraft = store.get('name') ?? '';
 function home() {
   const go = () => { const name = nameDraft.trim(); if (!name) return el('f-name').focus(); store.set('name', name); enter(code ? { t: 'join', code, name, country } : { t: 'create', name, country }); };
   const ios = /iPhone/.test(navigator.userAgent) && !navigator.standalone;
-  return h('div', { class: 'home' }, brand(), h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); go(); } }, code ? h('h2', {}, t('invited')) : null,
+  return h('div', { class: 'home', k: 'home' }, brand(), h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); go(); } }, code ? h('h2', {}, t('invited')) : null,
     h('label', {}, t('name'), h('input', { type: 'text', id: 'f-name', maxlength: 16, autocomplete: 'nickname', value: nameDraft, oninput: (e) => { nameDraft = e.target.value; } })), localeFields(),
     !table ? h('p', { class: 'err' }, t('no3d')) : null, error ? h('p', { class: 'err' }, error) : null, h('button', { class: 'go', type: 'submit' }, t(code ? 'sit' : 'create')), ios ? h('p', { class: 'small dim' }, t('iphone')) : null));
 }
@@ -335,7 +405,7 @@ function lobby() {
     if (low && navigator.share) { try { await navigator.share({ title: TITLE, url }); } catch { /* closed */ } return; }
     try { await navigator.clipboard.writeText(url); showToast(t('copied')); } catch { prompt(t('invite'), url); }
   };
-  return h('div', { class: 'home' }, brand(), h('div', { class: 'form lobby' },
+  return h('div', { class: 'home', k: 'lobby' }, brand(), h('div', { class: 'form lobby' },
     h('div', { class: 'two', style: { 'align-items': 'center' } }, h('h2', {}, `${t('table')} ${S.code}`), h('button', { onclick: invite }, t('invite'))),
     h('ul', { class: 'seats' }, [0, 1, 2, 3].map((i) => { const s = S.seats[i]; return h('li', { class: s ? null : 'empty' }, h('span', { class: 'dot', style: { '--c': color(i) } }), s ? `${s.name} · ${PACKS[s.country]?.city ?? ''}` : t('freeSeat')); })),
     h('div', {}, h('div', { class: 'small dim' }, t('rounds')), h('div', { class: 'seg' }, RULES.roundOptions.map((n) => h('button', { class: S.opts.rounds === n ? 'on' : null, disabled: !host, onclick: () => send({ t: 'opts', rounds: n }) }, String(n))))),
@@ -347,12 +417,13 @@ function goFull(quiet) { const d = document.documentElement; try { if (document.
 function status() {
   if (animating) return '';
   if (S.phase === 'buy') { const l = S.buy.deciders.filter((i) => !S.buy.done.includes(i)); return l.length ? t('others', { p: l.map(who).join(', ') }) : ''; }
+  if (S.phase === 'actions' && S.talks?.length && S.left <= performance.now() - stateAt) return t('talking', { p: [...new Set(S.talks.flat())].map(who).join(', ') });
   if (S.phase === 'ready') return t('waitingFor', { p: S.waiting.map(who).join(', ') });
   return '';
 }
 function game() {
   const p = me(); const act = S.phase === 'actions' && !animating; const ready = S.seats[S.you].ready; const out = [];
-  out.push(h('div', { class: 'top' },
+  out.push(h('div', { class: 'top', k: 'top' },
     h('div', { class: 'phase' }, timing() ? pie('big') : null, h('div', {}, h('b', {}, t('ph_' + (animating ? 'roll' : S.phase))), h('span', {}, `${S.round}/${S.opts.rounds}`))),
     h('div', { class: 'chips' }, S.players.map((q, i) => { const s = S.seats[i]; const d = deltas?.[i]; const jail = q.jail && !animating;
       const tag = q.out ? t('bust') : s.auto ? t('auto') : jail ? `${t('jailShort')} ${q.jail}` : ready_(i) ? '✓' : '';
@@ -361,7 +432,7 @@ function game() {
       h('button', { 'aria-label': 'Camera', onclick: () => { if (table) table.setView(table.view === 'top' ? 'table' : 'top'); } }, svg('eye')),
       h('button', { 'aria-label': 'Sound', onclick: () => { toggleSound(); unlock(); render(); } }, svg(soundOn() ? 'sound' : 'mute')),
       document.fullscreenEnabled ? h('button', { 'aria-label': 'Full screen', onclick: () => goFull() }, svg('full')) : null)));
-  out.push(h('div', { class: 'feed' }, feed.map((f) => h('p', { style: { '--c': f.i >= 0 ? color(f.i) : '#888' } }, f.text))));
+  out.push(h('div', { class: 'feed', k: 'feed' }, feed.map((f) => h('p', { k: f.at + f.text, style: { '--c': f.i >= 0 ? color(f.i) : '#888' } }, f.text))));
   const late = act && canDecide() && myLeft() <= 0;
   const line = p.out ? t('watching') : p.cash < 0 && !animating ? t('debt', { m: fmt(-p.cash) }) : p.jail && !animating ? t('jailed', { n: p.jail }) : late ? t('answerOnly') : status();
   const b = [];
@@ -372,26 +443,19 @@ function game() {
     if (act || (S.phase === 'ready' && !ready)) b.push(h('button', { class: ready ? null : 'go', id: 'ready', onclick: () => { unlock(); panel = null; send({ t: 'ready', on: !ready }); } }, ready ? t('notReady') : t('ready')));
   }
   const mp = mainPanel();
-  out.push(h('div', { class: 'bar' }, h('div', { class: 'cash' }, fmt(shown?.[S.you] ?? p.cash), h('small', {}, line)), h('div', { class: 'acts' }, mp && mp.classList.contains('tall') ? null : b)));
-  if (mp) out.push(mp);
-  if (myCard) out.push(h('div', { class: 'mid' }, myCard));
-  if (S.phase === 'over' && !animating) out.push(h('div', { class: 'end' }, h('div', { class: 'form' }, h('h2', {}, `${t('ph_over')}. ${t('wins', { p: who(S.result.ranking[0].i) })}`),
+  out.push(h('div', { class: 'bar', k: 'bar' }, h('div', { class: 'cash' }, fmt(shown?.[S.you] ?? p.cash), h('small', {}, line)), h('div', { class: 'acts' }, mp && mp.classList.contains('tall') ? null : b)));
+  if (mp) { mp._k ??= 'panel-' + (S.phase === 'buy' || S.phase === 'auction' ? S.phase : panel?.k ?? 'info') + (panel?.s ?? ''); out.push(mp); }
+  if (myCard) { const c = h('div', { class: 'mid', k: 'card' }); c._keep = myCard; if (!myCard.isConnected) c.append(myCard); out.push(c); }
+  if (S.phase === 'over' && !animating) out.push(h('div', { class: 'end', k: 'end' }, h('div', { class: 'form' }, h('h2', {}, `${t('ph_over')}. ${t('wins', { p: who(S.result.ranking[0].i) })}`),
     h('ol', {}, S.result.ranking.map((r, n) => h('li', {}, h('span', { class: 'dot', style: { '--c': color(r.i) } }), h('b', {}, `${n + 1}. ${who(r.i)}`), r.out ? t('bust') : fmt(r.worth)))), h('p', { class: 'small dim' }, t('worth')), h('button', { class: 'go', onclick: () => send({ t: 'rematch' }) }, t('again')))));
   return out;
 }
 const ready_ = (i) => !animating && ['actions', 'ready'].includes(S.phase) && S.seats[i].ready;
 
-let lastHtml = '';
 function render() {
   const nodes = [S ? (S.phase === 'lobby' ? lobby() : S.players ? game() : null) : home()].flat();
-  if (lost && (S || joined || pendingFirst)) nodes.push(h('div', { class: 'toast' }, t('lost'))); else if (toast) nodes.push(h('div', { class: 'toast' }, toast));
-  // Replace the interface only when something visible changed, so a tap is never lost.
-  const box = h('div', {}, nodes.filter(Boolean)); const html = box.innerHTML + (myCard ? '#card' : '');
-  if (html === lastHtml) return;
-  const focus = document.activeElement?.id; const sel = document.activeElement?.selectionStart; const scroll = ui.querySelector('.panel,.home')?.scrollTop;
-  lastHtml = html; ui.replaceChildren(...box.childNodes);
-  if (focus) { const f = el(focus); f?.focus({ preventScroll: true }); if (sel != null && f?.setSelectionRange) f.setSelectionRange(sel, sel); }
-  if (scroll) { const s = ui.querySelector('.panel,.home'); if (s) s.scrollTop = scroll; }
+  if (lost && (S || joined || pendingFirst)) nodes.push(h('div', { class: 'toast', k: 'toast' }, t('lost'))); else if (toast) nodes.push(h('div', { class: 'toast', k: 'toast' }, toast));
+  children(ui, h('div', {}, nodes));
   clock();
 }
 let wasLate = false; let lastTick = 0;
@@ -401,7 +465,14 @@ function clock() {
   // Five seconds from the end it turns red, pulses and ticks, but only if I still have something to do.
   const busy = x && canDecide() && !S.seats[S.you].ready && !(S.phase === 'buy' && (S.buy.my !== null || !S.buy.deciders.includes(S.you))) && !(S.phase === 'auction' && !S.auctions.some((a) => a.who.includes(S.you) && a.my === null));
   const hot = secs <= 5;
-  for (const p of ui.querySelectorAll('.pie')) {
+  const deal = S.trades?.find((o) => o.id === draft.counter) ?? inbox()[0] ?? S.trades?.find((o) => o.from === S.you);
+  for (const p of ui.querySelectorAll('.pie.offer')) {
+    if (!deal) continue;
+    const left = Math.max(0, deal.left - (performance.now() - stateAt)); const n = Math.ceil(left / 1000);
+    p.style.setProperty('--f', Math.min(1, left / (deal.held ? RULES.counterMs : RULES.offerMs)).toFixed(4)); p.classList.toggle('hot', n <= 5); p.classList.toggle('warm', n > 5 && n <= 10);
+    if (p.firstChild.textContent !== String(n)) p.firstChild.textContent = n;
+  }
+  for (const p of ui.querySelectorAll('.pie:not(.offer)')) {
     const f = x ? Math.min(1, x.left / x.total) : 0;
     p.style.setProperty('--f', f.toFixed(4)); p.classList.toggle('hot', !!x && hot); p.classList.toggle('warm', !!x && !hot && f < 0.5); p.classList.toggle('beat', !!busy && hot && secs > 0);
     if (p.firstChild.textContent !== String(secs)) p.firstChild.textContent = secs;
@@ -410,7 +481,7 @@ function clock() {
   const late = !!x && S.phase === 'actions' && x.left <= 0; if (late !== wasLate) { wasLate = late; render(); }
 }
 setInterval(clock, 50);
-addEventListener('resize', () => { lastHtml = ''; render(); });
+addEventListener('resize', render);
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && panel) { panel = null; table?.highlight(null); render(); } });
 
 // Fonts must be loaded before anything is drawn on the board.
