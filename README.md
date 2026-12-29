@@ -1,0 +1,45 @@
+# Fast Monopoly (nome de trabalho)
+
+Jogo de propriedades em que **todos jogam ao mesmo tempo**. O nome visível no jogo é provisório: `Blockrush`. Muda-se em `client/main.js` (`TITLE`), `client/index.html` e `client/app.webmanifest`. "Monopoly" é marca registada, por isso não aparece no jogo.
+
+## Correr
+
+```
+npm install
+npm run build
+npm start        # http://localhost:3000
+npm test         # regras e salas
+npm run sim      # equilíbrio: milhares de partidas só com AI
+```
+
+No Railway: build `npm run build`, start `node server/index.js`, health check `/health`. Não usar `npm start` em produção: o npm trata a paragem normal de cada publicação como erro e o Railway envia um email de "Deploy Crashed". Usa uma única instância: as mesas vivem na memória do servidor e perdem-se quando este reinicia.
+
+## Regras
+
+Cada ronda tem estas fases:
+
+1. **Dados:** todos lançam, andam e acertam contas em simultâneo. As rendas seguem os donos no início da ronda e só conta o saldo final.
+2. **Comprar (10 s):** cada um decide sobre a casa onde calhou. Se passar, fica livre.
+3. **Leilão cego (5 s):** só se houver mais de um interessado. O mínimo é o preço da casa. Em empate, ganha quem tem menos dinheiro. Quem não oferecer nada fica com a oferta mínima.
+4. **Negócios (30 s):** trocas, construção, hipotecas, saída da prisão.
+5. **Espera:** a ronda seguinte só começa com todos prontos. Ao fim de 30 s, quem está pronto vota; em empate, avança e o ausente fica em piloto automático até voltar.
+
+- **Dupla:** mais 50% de tempo, só para quem a tirou. Três seguidas dão prisão.
+- **Prisão:** até 6 rondas. Sai-se com dupla, com livre-trânsito ou a pagar 50 × rondas em falta. Um preso recebe rendas por inteiro, mas não troca nem constrói.
+- **Dívidas:** quem acabar a ronda abaixo de zero vende e hipoteca automaticamente. Se não chegar, vai à falência e as propriedades voltam a ficar livres; quem tinha a receber já recebeu.
+- **Fim:** ao fim das rondas escolhidas (20, 30 ou 40), quando todos os humanos falirem ou quando só restar um jogador. Ganha o maior património.
+- **Opção da mesa:** começar com 3 propriedades cada. Desligada por defeito.
+- Não há limite de casas no banco.
+
+Os tempos e valores estão em `shared/board.js` (`RULES`).
+
+## Uma mesa, várias versões
+
+O servidor só conhece números de casas e valores base. `client/packs.js` dá a cada país as ruas, as estações, a moeda e o câmbio fixo; `client/i18n.js` tem os textos nas 7 línguas. O país vem do fuso horário do dispositivo e pode ser trocado antes de começar.
+
+## Código
+
+- `shared/engine.js`: regras, sem relógio nem rede
+- `shared/ai.js`: três personalidades (arrojado, prudente, negociador)
+- `server/room.js`: fases, tempos, leilão, trocas, votação
+- `client/scene.js`: mesa 3D (Three.js); `client/textures.js`: tudo o que é desenhado

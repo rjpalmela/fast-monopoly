@@ -1,0 +1,403 @@
+import './style.css';
+import { BOARD, PROPS, CARD, RULES, isProp, setOf, mortgageValue, unmortgageCost } from '../shared/board.js';
+import { PACKS, guessCountry } from './packs.js';
+import { translator, LANGS, LANG_NAMES } from './i18n.js';
+import { Table } from './scene.js';
+import { GROUP_COLORS, PLAYER_COLORS, ICONS, drawCard } from './textures.js';
+import { play, unlock, toggleSound, soundOn } from './sound.js';
+
+const TITLE = 'Blockrush'; // provisional: one place to rename
+const AI_NAMES = { bold: 'Rocco', careful: 'Ada', dealer: 'Milo' };
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+};
+const el = (id) => document.getElementById(id);
+const ui = el('ui');
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function h(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'style') for (const [p, x] of Object.entries(v)) e.style.setProperty(p, x);
+    else if (k === 'value' || k === 'checked' || k === 'disabled') { e[k] = v; if (k !== 'value') e.setAttribute(k, ''); }
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...kids.flat(9).filter((x) => x != null && x !== false));
+  return e;
+}
+const svg = (name) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', EXTRA[name] ?? ICONS[name]); s.append(p); return s; };
+const EXTRA = {
+  full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  sound: 'M4 9v6h4l6 5V4L8 9zM17.500 8.500a5 5 0 0 1 0 7M20 6a9 9 0 0 1 0 12', mute: 'M4 9v6h4l6 5V4L8 9zM17 9l5 6M22 9l-5 6',
+};
+
+// ---- what this player sees --------------------------------------------------
+let country = PACKS[store.get('country')] ? store.get('country') : guessCountry();
+let lang = LANGS.includes(store.get('lang')) ? store.get('lang') : (LANGS.includes(navigator.language.slice(0, 2)) ? navigator.language.slice(0, 2) : PACKS[country].lang);
+let t; let fmt; let nameOf;
+function applyLocale() {
+  const pack = PACKS[country]; t = translator(lang);
+  const loc = { pt: pack.code === 'BR' ? 'pt-BR' : 'pt-PT', en: pack.code === 'US' ? 'en-US' : 'en-GB', es: 'es-ES', fr: pack.code === 'CH' ? 'fr-CH' : 'fr-FR', de: pack.code === 'CH' ? 'de-CH' : 'de-DE', it: 'it-IT', tr: 'tr-TR' }[lang];
+  const nf = new Intl.NumberFormat(loc, { style: 'currency', currency: pack.currency, currencyDisplay: 'narrowSymbol', maximumFractionDigits: 0, minimumFractionDigits: 0, useGrouping: 'always' });
+  fmt = (n) => nf.format(Math.round(n * pack.rate)).replace(/\u00a0|\u202f/g, '\u00a0');
+  nameOf = (i) => {
+    const s = BOARD[i];
+    return s.type === 'street' ? pack.streets[s.slot] : s.type === 'transport' ? pack.stations[s.slot] : s.type === 'utility' ? t('sp_util' + s.slot) : s.type === 'tax' ? t('sp_tax' + s.slot) : s.type === 'card' ? t('sp_' + s.deck) : t('sp_' + s.type);
+  };
+  document.documentElement.lang = lang; document.title = TITLE; el('rotate').textContent = t('rotate');
+}
+applyLocale();
+
+// ---- connection ---------------------------------------------------------------
+let ws; let S = null; let stateAt = 0; let code = new URLSearchParams(location.search).get('m')?.toUpperCase() ?? null;
+let error = null; let lost = false; let retry = 0; let joined = false; let pendingFirst = null;
+const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
+function connect() {
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+  ws.onopen = () => {
+    retry = 0; lost = false;
+    const token = code && store.get('seat-' + code);
+    if (token) send({ t: 'join', code, token, peek: true });
+    if (pendingFirst) { send(pendingFirst); pendingFirst = null; }
+    render();
+  };
+  ws.onmessage = (e) => receive(JSON.parse(e.data));
+  ws.onclose = () => { lost = true; render(); setTimeout(connect, Math.min(5000, 400 * 2 ** retry++)); };
+}
+function enter(m) { error = null; unlock(); if (ws?.readyState === 1) send(m); else pendingFirst = m; }
+
+function receive(m) {
+  if (m.t === 'joined') { code = m.code; joined = true; store.set('seat-' + code, m.token); history.replaceState(null, '', '?m=' + code); }
+  else if (m.t === 'error') { error = t(m.k); if (m.k === 'gone' && (S || joined)) { S = null; joined = false; } if (m.k === 'gone') { code = null; history.replaceState(null, '', '/'); } render(); }
+  else if (m.t === 'state') {
+    const before = S; S = m; stateAt = performance.now();
+    if (m.players) { ensureTable(); if (!animating) applyTable(); }
+    else { ready3d = false; feed = []; }
+    if (before?.phase !== m.phase) phaseChanged(before);
+    render();
+  } else if (m.t === 'round') playRound(m);
+  else if (m.t === 'note') note(m);
+  else if (m.t === 'say') { bubbles[m.i] = t('q_' + m.phrase, { s: m.s != null ? nameOf(m.s) : '…' }); if (m.i !== S?.you) play.ping(); render(); clearTimeout(bubbleT[m.i]); bubbleT[m.i] = setTimeout(() => { delete bubbles[m.i]; render(); }, 5000); }
+}
+
+// ---- table --------------------------------------------------------------------
+const low = matchMedia('(pointer:coarse)').matches || innerHeight < 500;
+let table = null; let ready3d = false; let animating = false; let animId = 0; let shown = null; let deltas = null;
+const bubbles = {}; const bubbleT = {}; let feed = []; let myCard = null; let toast = null;
+const who = (i) => { const s = S.seats[i]; return s.ai ? AI_NAMES[s.ai] : s.name; };
+
+try { table = new Table(el('table'), { low }); table.onPick = pick; } catch (e) { console.error('WebGL unavailable', e); }
+const look = () => ({ nameOf, t, fmt });
+function ensureTable() {
+  if (ready3d) return;
+  ready3d = true; shown = S.players.map((p) => p.cash);
+  table?.setup({ me: S.you, look: look() }); table?.setView('table');
+}
+function demoTable() {
+  // Behind the lobby: a table in use, seen from the player's own country.
+  table?.setup({ me: 0, look: look() });
+  const o = Array(40).fill(-1); const hs = Array(40).fill(0);
+  [1, 3, 11, 13, 14, 5].forEach((s) => { o[s] = 0; }); [37, 39, 24].forEach((s) => { o[s] = 1; }); [26, 27, 29, 15].forEach((s) => { o[s] = 2; }); [16, 18, 31].forEach((s) => { o[s] = 3; });
+  hs[37] = 3; hs[39] = 4; hs[11] = 2; hs[13] = 2; hs[14] = 1; hs[26] = 5; hs[27] = 5; hs[29] = 4;
+  table?.setDeeds(o, Array(40).fill(false)); table?.setHouses(hs); table?.setCash([1240, 860, 1510, 430]); table?.setPawns([24, 39, 11, 3], [0, 0, 0, 0], [0, 0, 0, 0]);
+}
+function applyTable() {
+  if (!S?.players) return;
+  shown = S.players.map((p) => p.cash);
+  if (!table) return;
+  table.setDeeds(S.owner, S.mort); table.setHouses(S.houses); table.setCash(shown);
+  table.setPawns(S.players.map((p) => p.pos), S.players.map((p) => p.jail), S.players.map((p) => p.out));
+}
+
+const color = (i) => PLAYER_COLORS[i];
+function log(text, i) { feed.push({ text, i, at: Date.now() }); feed = feed.slice(-(innerHeight < 480 ? 5 : 8)); }
+setInterval(() => { const n = feed.length; feed = feed.filter((f) => Date.now() - f.at < 14000); if (n !== feed.length) render(); }, 1000);
+
+async function playRound(m) {
+  const id = ++animId; animating = true; deltas = null; myCard = null; panel = null; toast = null;
+  if (!S) return;
+  // The state for this round follows this message; wait for it if the table is new.
+  if (!ready3d) { await wait(60); if (!ready3d || id !== animId) { animating = false; return; } }
+  if (table) {
+    table.tweens.clear(); table.highlight(null); table.setView('roll');
+    table.jailed = table.jailed.map((j, i) => (m.report[i]?.steps.some((s) => s.t === 'stay') ? 1 : 0));
+    table.throwDice(m.report, play.die);
+  }
+  render();
+  await wait(1900); if (id !== animId) return;
+  m.report.forEach((r, i) => { if (r && r.dice[0] === r.dice[1] && i === S.you && !r.steps.some((s) => s.t === 'jail')) if (S.players[i].bonus) showToast(t('bonus')); });
+  await Promise.race([Promise.all(m.report.map((r, i) => (r ? walk(r, i, id) : null))), wait((S.left ?? 9000) - 300 > 1500 ? Math.max(1500, (S.left ?? 9000) - 1200) : 9000)]);
+  if (id !== animId) return;
+  for (const l of m.report.flatMap((r, i) => (r ? r.ledger.map((x) => ({ ...x, p: i })) : []))) {
+    const v = { p: who(l.p), m: fmt(Math.abs(l.amt)), s: l.s != null ? nameOf(l.s) : '' };
+    if (l.k === 'rent') log(t('n_rent', { ...v, q: who(l.to) }), l.p); else if (l.k === 'tax') log(t('n_tax', v), l.p); else if (l.k === 'salary') log(t('n_salary', v), l.p);
+  }
+  m.report.forEach((r, i) => r?.steps.forEach((s) => { if (s.t === 'jail') log(t('n_jail', { p: who(i) }), i); if (s.t === 'free') log(t('n_free', { p: who(i) }), i); }));
+  deltas = m.report.map((r) => r?.net ?? 0);
+  const mine = deltas[S.you]; if (mine > 0) play.gain(); else if (mine < 0) play.loss();
+  animating = false; myCard = null; applyTable(); phaseView(); render();
+}
+async function walk(r, i, id) {
+  let pos = null;
+  for (const s of r.steps) {
+    if (id !== animId) return;
+    if (s.t === 'move') { pos = s.to; if (table) await table.hop(i, s.from, s.n, i === S.you ? play.tap : null); await wait(200); }
+    else if (s.t === 'jail') { if (table) { table.jailed[i] = 1; await table.slide(i, 10); } }
+    else if (s.t === 'free') { if (table) table.jailed[i] = 0; await wait(400); }
+    else if (s.t === 'stay') await wait(400);
+    else if (s.t === 'card') {
+      const c = CARD[s.id]; const text = t(s.id, { m: fmt(Math.abs(c.amt ?? c.house ?? 0)), n: fmt(c.hotel ?? 0), s: c.to != null ? nameOf(c.to) : '' });
+      const cv = drawCard(s.id, i === S.you ? 880 : 512, { text, title: t('sp_' + s.deck) }); play.card();
+      if (i === S.you) { myCard = cv; render(); await wait(1700); myCard = null; render(); } else if (table) await table.showCard(i, s.id, cv);
+    }
+  }
+}
+
+function note(m) {
+  if (!S?.players) return;
+  const v = { p: m.i != null ? who(m.i) : '', s: m.s != null ? nameOf(m.s) : '', m: m.amt != null ? fmt(m.amt) : '' };
+  if (m.k === 'badTrade') return showToast(t('badTrade'));
+  if (m.k === 'auction') log(t('n_auction', { s: v.s, l: m.bids.map((b) => `${who(b.i)} ${fmt(b.amt)}`).join(', ') || '–' }), m.winner);
+  else if (m.k === 'traded' || m.k === 'refused') { log(t('n_' + m.k, { p: who(m.trade.from), q: who(m.trade.to) }), m.k === 'traded' ? m.trade.from : m.trade.to); if (m.k === 'traded') play.buy(); }
+  else if (m.k === 'pass' || m.k === 'payJail') log(t('n_free', v), m.i);
+  else { log(t('n_' + m.k, v), m.i); if (m.k === 'bought' || (m.k === 'build' && m.i === S.you)) play.buy(); }
+  render();
+}
+let toastT;
+function showToast(x) { toast = x; render(); clearTimeout(toastT); toastT = setTimeout(() => { toast = null; render(); }, 2600); }
+
+// ---- panels -------------------------------------------------------------------
+let panel = null; let bidDraft = null; let draft = { to: null, give: [], get: [], cash: 0 };
+function phaseChanged(before) {
+  bidDraft = null;
+  if (S.phase === 'over' && before?.phase !== 'over') { setTimeout(() => play.win(), 200); panel = null; }
+  if (S.phase === 'lobby') { panel = null; if (before && before.phase !== 'lobby') demoTable(); }
+  if (S.phase !== 'actions') { if (panel?.k === 'trade') panel = null; if (panel?.k === 'deeds' && S.phase !== 'buy') panel = null; }
+  if (!animating) phaseView();
+}
+function phaseView() {
+  if (!table || !S?.players) return;
+  const mine = S.players[S.you].pos;
+  if ((S.phase === 'buy' && S.buy.deciders.includes(S.you)) || (S.phase === 'auction' && S.auctions.some((a) => a.who.includes(S.you)))) { table.setView('space', mine); table.highlight(mine); }
+  else if (S.phase !== 'roll') { table.setView('table'); table.highlight(panel?.k === 'space' ? panel.s : null); }
+}
+function pick(s) {
+  if (!S?.players || animating) return;
+  panel = s == null ? null : { k: 'space', s }; table?.highlight(s);
+  if (S.phase === 'actions' || S.phase === 'ready') table?.setView(s == null || s === undefined ? 'table' : table.view, table.focus, true);
+  render();
+}
+function open(k) { panel = panel?.k === k ? null : { k }; table?.highlight(null); if (k === 'trade') draft = { to: null, give: [], get: [], cash: 0 }; render(); }
+
+const groupColor = (s) => { const b = BOARD[s]; return b.type === 'street' ? GROUP_COLORS[b.group] : b.type === 'transport' ? '#56666F' : '#A8935A'; };
+const ownsSet = (i, s) => setOf(s).every((x) => S.owner[x] === i);
+const setBuilt = (s) => BOARD[s].type === 'street' && setOf(s).some((x) => S.houses[x]);
+const me = () => S.players[S.you];
+const props = (i) => PROPS.filter((s) => S.owner[s] === i);
+const alive = (i) => !S.players[i].out;
+const canDecide = () => alive(S.you) && !S.seats[S.you].auto;
+const myLeft = () => Math.max(0, (S.mine ?? S.left ?? 0) - (performance.now() - stateAt));
+const canStart = () => S.phase === 'actions' && canDecide() && myLeft() > 0;
+
+function deed(s) {
+  const b = BOARD[s]; const o = S.owner[s]; const rows = []; const n = o >= 0 ? setOf(s).filter((x) => S.owner[x] === o).length : 0;
+  const row = (a, v, now) => rows.push(h('tr', { class: now && !S.mort[s] ? 'now' : null }, h('td', {}, a), h('td', {}, v)));
+  if (b.type === 'street') {
+    const full = o >= 0 && n === setOf(s).length; const k = S.houses[s];
+    row(t('rent'), fmt(b.rent[0]), o >= 0 && !full); row(t('rentSet'), fmt(b.rent[0] * 2), full && !k);
+    for (let i = 1; i <= 5; i++) row(i === 5 ? t('tower') : i === 1 ? t('house1') : t('houses', { n: i }), fmt(b.rent[i]), k === i);
+    row(t('houseCost'), fmt(b.houseCost));
+  } else if (b.type === 'transport') b.rent.forEach((r, i) => row(t('owns', { n: i + 1 }), fmt(r), n === i + 1));
+  else b.mult.forEach((r, i) => row(t('owns', { n: i + 1 }), t('dice', { n: fmt(r) }), n === i + 1));
+  return h('div', { class: 'deed', style: { '--g': groupColor(s) } }, h('header', {}, h('span', {}, nameOf(s)), h('span', {}, fmt(b.price))), h('table', {}, rows));
+}
+const op = (o, s) => { unlock(); send({ t: 'op', op: o, s }); };
+function propButtons(s) {
+  const b = BOARD[s]; const p = me(); const out = []; const act = S.phase === 'actions' && canStart();
+  const raise = act || ((S.phase === 'buy' || S.phase === 'auction') && canDecide());
+  const hs = setOf(s).map((x) => S.houses[x]);
+  if (b.type === 'street' && ownsSet(S.you, s) && act && !p.jail && S.houses[s] < 5 && !setOf(s).some((x) => S.mort[x]) && S.houses[s] === Math.min(...hs)) out.push(h('button', { class: 'go', disabled: p.cash < b.houseCost, onclick: () => op('build', s) }, t('build', { m: fmt(b.houseCost) })));
+  if (S.houses[s] && raise && S.houses[s] === Math.max(...hs)) out.push(h('button', { onclick: () => op('sell', s) }, t('sell', { m: fmt(b.houseCost / 2) })));
+  if (!S.mort[s] && !setBuilt(s) && raise) out.push(h('button', { onclick: () => op('mortgage', s) }, t('mortgage', { m: fmt(mortgageValue(s)) })));
+  if (S.mort[s] && act) out.push(h('button', { disabled: p.cash < unmortgageCost(s), onclick: () => op('unmortgage', s) }, t('unmortgage', { m: fmt(unmortgageCost(s)) })));
+  return out;
+}
+const closeB = () => h('button', { class: 'x', 'aria-label': t('close'), onclick: () => { panel = null; table?.highlight(null); render(); } }, '×');
+
+function deedsPanel() {
+  const l = props(S.you).sort((a, b) => ownsSet(S.you, b) - ownsSet(S.you, a) || a - b);
+  return h('div', { class: 'panel tall' }, h('div', { class: 'head' }, h('h2', {}, t('deeds')), closeB()),
+    l.length ? l.map((s) => h('div', { class: 'prop', style: { '--g': groupColor(s) } }, h('b', {}, nameOf(s), h('div', { class: 'dim' }, S.mort[s] ? t('mortgaged') : S.houses[s] === 5 ? t('tower') : S.houses[s] === 1 ? t('house1') : S.houses[s] ? t('houses', { n: S.houses[s] }) : fmt(BOARD[s].price))), propButtons(s))) : h('p', { class: 'dim' }, t('noDeeds')));
+}
+function spacePanel(s) {
+  if (!isProp(s)) return h('div', { class: 'panel' }, h('div', { class: 'head' }, h('h2', {}, nameOf(s)), closeB()));
+  const o = S.owner[s]; const talk = canDecide() && !me().jail;
+  return h('div', { class: 'panel tall duo' }, deed(s), h('div', { class: 'side' },
+    h('div', { class: 'head' }, h('span', {}, o < 0 ? t('free') : `${t('owner')}: ${who(o)}${S.mort[s] ? ' · ' + t('mortgaged') : ''}`), closeB()),
+    o === S.you ? propButtons(s) : null,
+    o === S.you && talk ? h('button', { onclick: () => { send({ t: 'say', phrase: 'sell', s }); panel = null; render(); } }, t('offerIt')) : null,
+    o >= 0 && o !== S.you && talk ? h('button', { onclick: () => { send({ t: 'say', phrase: 'want', s }); panel = null; render(); } }, t('want')) : null,
+    o >= 0 && o !== S.you && canStart() && !me().jail && !S.players[o].jail && !S.seats[o].auto && !setBuilt(s) ? h('button', { class: 'go', onclick: () => { draft = { to: o, give: [], get: [s], cash: Math.min(BOARD[s].price, Math.max(0, me().cash)) }; panel = { k: 'trade' }; render(); } }, t('trade')) : null));
+}
+function buyPanel() {
+  const s = me().pos; const price = BOARD[s].price; const missing = price - me().cash;
+  return h('div', { class: 'panel tall duo' }, deed(s), h('div', { class: 'side' },
+    missing > 0 ? h('p', { class: 'alert' }, t('short', { m: fmt(missing) })) : null,
+    h('button', { class: 'go', disabled: missing > 0, onclick: () => { unlock(); send({ t: 'buy', yes: true }); } }, t('buy', { m: fmt(price) })),
+    h('button', { onclick: () => send({ t: 'buy', yes: false }) }, t('pass')),
+    missing > 0 && props(S.you).length ? h('button', { onclick: () => open('deeds') }, t('deeds')) : null));
+}
+function auctionPanel(a) {
+  const min = BOARD[a.s].price; const max = me().cash; bidDraft ??= min;
+  const step = (d) => { bidDraft = Math.max(min, Math.min(max, bidDraft + d)); render(); };
+  const rivals = a.who.filter((i) => i !== S.you).map(who).join(', ');
+  return h('div', { class: 'panel' }, h('div', { class: 'head' }, h('h2', {}, nameOf(a.s)), h('b', {}, fmt(min))), h('p', { class: 'small' }, t('rival', { p: rivals })),
+    a.my != null ? h('p', { class: 'info' }, t('bidSent', { m: fmt(a.my) })) : [
+      h('div', { class: 'step' }, [-50].map((d) => h('button', { onclick: () => step(d) }, '−' + fmt(-d))), h('b', {}, fmt(bidDraft)), [10, 50, 100].map((d) => h('button', { onclick: () => step(d) }, '+' + fmt(d)))),
+      h('div', { class: 'row' }, h('button', { onclick: () => send({ t: 'bid', amount: 0 }) }, t('giveUp')), h('button', { class: 'go', onclick: () => send({ t: 'bid', amount: bidDraft }) }, t('bid', { m: fmt(bidDraft) })))]);
+}
+function tradePanel() {
+  const partners = [0, 1, 2, 3].filter((i) => i !== S.you && alive(i) && !S.players[i].jail && !S.seats[i].auto);
+  if (!partners.includes(draft.to)) { draft.to = null; draft.get = []; }
+  draft.give = draft.give.filter((s) => S.owner[s] === S.you && !setBuilt(s)); draft.get = draft.get.filter((s) => S.owner[s] === draft.to && !setBuilt(s));
+  const toggle = (list, s) => { const i = list.indexOf(s); if (i < 0) list.push(s); else list.splice(i, 1); render(); };
+  const col = (title, i, list) => h('div', {}, h('b', {}, title), props(i).filter((s) => !setBuilt(s)).map((s) => h('button', { class: 'pick' + (list.includes(s) ? ' on' : ''), 'aria-pressed': String(list.includes(s)), style: { '--g': groupColor(s) }, onclick: () => toggle(list, s) }, nameOf(s) + (S.mort[s] ? ' · ' + t('mortgaged') : ''))));
+  const max = Math.max(0, me().cash); const min = draft.to == null ? 0 : -Math.max(0, S.players[draft.to].cash);
+  const step = (d) => { draft.cash = Math.max(min, Math.min(max, draft.cash + d)); render(); };
+  return h('div', { class: 'panel tall' }, h('div', { class: 'head' }, h('h2', {}, t('trade')), closeB()),
+    partners.length ? h('div', { class: 'seg' }, partners.map((i) => h('button', { class: draft.to === i ? 'on' : null, onclick: () => { if (draft.to !== i) { draft.to = i; draft.get = []; draft.cash = 0; } render(); } }, who(i)))) : h('p', {}, t('nobody')),
+    draft.to == null ? (partners.length ? h('p', { class: 'dim' }, t('tradeHint')) : null) : [
+      h('div', { class: 'cols' }, col(t('give'), S.you, draft.give), col(t('get'), draft.to, draft.get)),
+      h('div', { class: 'foot' }, h('div', { class: 'step' }, [-100, -10].map((d) => h('button', { onclick: () => step(d) }, '−' + fmt(-d))), h('b', {}, draft.cash ? h('small', {}, draft.cash > 0 ? t('give') : t('get')) : h('small', {}, t('money')), fmt(Math.abs(draft.cash))), [10, 100].map((d) => h('button', { onclick: () => step(d) }, '+' + fmt(d)))),
+      h('button', { class: 'go', disabled: !(draft.give.length + draft.get.length), onclick: () => { send({ t: 'trade', ...draft }); panel = null; render(); } }, t('propose')))]);
+}
+function sideText(list, cash) { const l = list.map(nameOf); if (cash > 0) l.push(fmt(cash)); return l.length ? l.join(' + ') : t('nothing'); }
+function offerPanel(x) {
+  const mine = x.from === S.you;
+  const give = mine ? sideText(x.give, x.cash) : sideText(x.get, -x.cash); const get = mine ? sideText(x.get, -x.cash) : sideText(x.give, x.cash);
+  const poor = !mine && x.cash < 0 && me().cash < -x.cash;
+  return h('div', { class: 'panel tall' }, h('h2', {}, t(mine ? 'sent' : 'offer', { p: who(mine ? x.to : x.from) })),
+    h('div', { class: 'cols' }, h('div', { class: 'info' }, h('b', {}, t('give')), h('span', {}, give)), h('div', { class: 'info' }, h('b', {}, t('get')), h('span', {}, get))),
+    mine ? h('button', { onclick: () => send({ t: 'answer', id: x.id, yes: false }) }, t('cancel')) : h('div', { class: 'row' }, h('button', { onclick: () => send({ t: 'answer', id: x.id, yes: false }) }, t('refuse')), h('button', { class: 'go', disabled: poor, onclick: () => send({ t: 'answer', id: x.id, yes: true }) }, t('accept'))));
+}
+const sayPanel = () => h('div', { class: 'panel tall' }, h('div', { class: 'head' }, h('h2', {}, t('say')), closeB()), h('div', { class: 'cols' }, ['nice', 'thanks', 'more', 'nodeal', 'hurry', 'ouch', 'wc', 'gg'].map((q) => h('button', { onclick: () => { send({ t: 'say', phrase: q }); panel = null; render(); } }, t('q_' + q)))));
+
+function mainPanel() {
+  if (animating || S.phase === 'over') return null;
+  if (S.seats[S.you].auto && alive(S.you)) return h('div', { class: 'panel' }, h('p', {}, t('autoYou')), h('button', { class: 'go', onclick: () => send({ t: 'back' }) }, t('back')));
+  const offer = S.trades?.find((x) => x.to === S.you); if (offer) return offerPanel(offer);
+  if (S.phase === 'buy' && S.buy.deciders.includes(S.you) && S.buy.my === null && panel?.k !== 'deeds') return buyPanel();
+  const auc = S.phase === 'auction' && S.auctions.find((a) => a.who.includes(S.you)); if (auc) return auctionPanel(auc);
+  if (S.vote && S.seats[S.you].ready && canDecide() && !S.vote.done.includes(S.you)) return h('div', { class: 'panel' }, h('h2', {}, t('voteQ', { p: S.waiting.map(who).join(', ') })), h('div', { class: 'row' }, h('button', { onclick: () => send({ t: 'vote', go: false }) }, t('voteWait')), h('button', { class: 'go', onclick: () => send({ t: 'vote', go: true }) }, t('voteGo'))));
+  if (panel?.k === 'space') return spacePanel(panel.s);
+  if (panel?.k === 'deeds') return deedsPanel();
+  if (panel?.k === 'say') return sayPanel();
+  if (panel?.k === 'trade' && canStart()) return tradePanel();
+  const sent = S.trades?.find((x) => x.from === S.you); if (sent) return offerPanel(sent);
+  return null;
+}
+
+// ---- screens --------------------------------------------------------------------
+function setLocale(c, l) {
+  if (c) { country = c; store.set('country', c); if (!store.get('lang')) lang = PACKS[c].lang; } if (l) { lang = l; store.set('lang', l); }
+  applyLocale(); if (joined) send({ t: 'me', country }); demoTable(); render();
+}
+const localeFields = () => h('div', { class: 'two' },
+  h('label', {}, t('board'), h('select', { id: 'f-country', onchange: (e) => setLocale(e.target.value) }, Object.values(PACKS).map((p) => { const o = h('option', { value: p.code }, `${p.city} (${p.currency})`); if (p.code === country) o.setAttribute('selected', ''); return o; }))),
+  h('label', {}, t('language'), h('select', { id: 'f-lang', onchange: (e) => setLocale(null, e.target.value) }, LANGS.map((l) => { const o = h('option', { value: l }, LANG_NAMES[l]); if (l === lang) o.setAttribute('selected', ''); return o; }))));
+const brand = () => h('div', { class: 'brand' }, h('h1', {}, TITLE), h('p', {}, t('tagline')));
+
+let nameDraft = store.get('name') ?? '';
+function home() {
+  const go = () => { const name = nameDraft.trim(); if (!name) return el('f-name').focus(); store.set('name', name); enter(code ? { t: 'join', code, name, country } : { t: 'create', name, country }); };
+  const ios = /iPhone/.test(navigator.userAgent) && !navigator.standalone;
+  return h('div', { class: 'home' }, brand(), h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); go(); } }, code ? h('h2', {}, t('invited')) : null,
+    h('label', {}, t('name'), h('input', { type: 'text', id: 'f-name', maxlength: 16, autocomplete: 'nickname', value: nameDraft, oninput: (e) => { nameDraft = e.target.value; } })), localeFields(),
+    error ? h('p', { class: 'err' }, error) : null, h('button', { class: 'go', type: 'submit' }, t(code ? 'sit' : 'create')), ios ? h('p', { class: 'small dim' }, t('iphone')) : null));
+}
+function lobby() {
+  const host = S.host === S.you;
+  const invite = async () => {
+    const url = `${location.origin}/?m=${S.code}`;
+    if (low && navigator.share) { try { await navigator.share({ title: TITLE, url }); } catch { /* closed */ } return; }
+    try { await navigator.clipboard.writeText(url); showToast(t('copied')); } catch { prompt(t('invite'), url); }
+  };
+  return h('div', { class: 'home' }, brand(), h('div', { class: 'form lobby' },
+    h('div', { class: 'two', style: { 'align-items': 'center' } }, h('h2', {}, `${t('table')} ${S.code}`), h('button', { onclick: invite }, t('invite'))),
+    h('ul', { class: 'seats' }, [0, 1, 2, 3].map((i) => { const s = S.seats[i]; return h('li', { class: s ? null : 'empty' }, h('span', { class: 'dot', style: { '--c': color(i) } }), s ? `${s.name} · ${PACKS[s.country]?.city ?? ''}` : t('freeSeat')); })),
+    h('div', {}, h('div', { class: 'small dim' }, t('rounds')), h('div', { class: 'seg' }, RULES.roundOptions.map((n) => h('button', { class: S.opts.rounds === n ? 'on' : null, disabled: !host, onclick: () => send({ t: 'opts', rounds: n }) }, String(n))))),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!S.opts.deal, disabled: !host, onchange: (e) => send({ t: 'opts', deal: e.target.checked ? 3 : 0 }) }), t('deal')),
+    host ? h('button', { class: 'go', onclick: () => { unlock(); goFull(true); send({ t: 'start' }); } }, t('start')) : h('p', { class: 'info' }, t('hostStarts', { p: S.seats[S.host]?.name })), localeFields()));
+}
+function goFull(quiet) { const d = document.documentElement; try { if (document.fullscreenElement) { if (!quiet) document.exitFullscreen(); return; } if (quiet && !low) return; (d.requestFullscreen ?? d.webkitRequestFullscreen)?.call(d)?.then(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {}); } catch { /* unsupported */ } }
+
+function status() {
+  if (animating) return '';
+  if (S.phase === 'buy') { const l = S.buy.deciders.filter((i) => !S.buy.done.includes(i)); return l.length ? t('others', { p: l.map(who).join(', ') }) : ''; }
+  if (S.phase === 'ready') return t('waitingFor', { p: S.waiting.map(who).join(', ') });
+  return '';
+}
+function game() {
+  const p = me(); const act = S.phase === 'actions' && !animating; const ready = S.seats[S.you].ready; const out = [];
+  out.push(h('div', { class: 'top' },
+    h('div', { class: 'phase' }, h('b', {}, t('ph_' + (animating ? 'roll' : S.phase))), h('span', {}, `${S.round}/${S.opts.rounds}`, h('span', { id: 'secs' })), h('i', { id: 'time' })),
+    h('div', { class: 'chips' }, S.players.map((q, i) => { const s = S.seats[i]; const d = deltas?.[i]; const jail = q.jail && !animating;
+      const tag = q.out ? t('bust') : s.auto ? t('auto') : jail ? `${t('jailShort')} ${q.jail}` : ready_(i) ? '✓' : '';
+      return h('div', { class: 'chip' + (q.out ? ' out' : ''), style: { '--c': color(i) } }, h('div', { class: 'n' }, h('b', {}, who(i)), tag ? h('em', {}, tag) : null), h('div', { class: 'm' }, fmt(shown?.[i] ?? q.cash), d && !animating ? h('span', { class: 'd ' + (d > 0 ? 'up' : 'down') }, (d > 0 ? '+' : '−') + fmt(Math.abs(d))) : null), bubbles[i] ? h('div', { class: 'bubble' }, bubbles[i]) : null); })),
+    h('div', { class: 'icons' },
+      h('button', { 'aria-label': 'Camera', onclick: () => { if (table) table.setView(table.view === 'top' ? 'table' : 'top'); } }, svg('eye')),
+      h('button', { 'aria-label': 'Sound', onclick: () => { toggleSound(); unlock(); render(); } }, svg(soundOn() ? 'sound' : 'mute')),
+      document.fullscreenEnabled ? h('button', { 'aria-label': 'Full screen', onclick: () => goFull() }, svg('full')) : null)));
+  out.push(h('div', { class: 'feed' }, feed.map((f) => h('p', { style: { '--c': f.i >= 0 ? color(f.i) : '#888' } }, f.text))));
+  const late = act && canDecide() && myLeft() <= 0;
+  const line = p.out ? t('watching') : p.cash < 0 && !animating ? t('debt', { m: fmt(-p.cash) }) : p.jail && !animating ? t('jailed', { n: p.jail }) : late ? t('answerOnly') : status();
+  const b = [];
+  if (canDecide() && !animating && S.phase !== 'over') {
+    if (act && !late && p.jail) { if (p.pass) b.push(h('button', { class: 'go', onclick: () => op('usePass') }, t('usePass'))); b.push(h('button', { disabled: p.cash < p.jail * RULES.jailFee, onclick: () => op('payJail') }, t('payJail', { m: fmt(p.jail * RULES.jailFee) }))); }
+    if (act || S.phase === 'ready') b.push(h('button', { onclick: () => open('say') }, t('say')));
+    if (act && !late) { b.push(h('button', { onclick: () => open('deeds') }, t('deeds'))); if (!p.jail) b.push(h('button', { onclick: () => open('trade') }, t('trade'))); }
+    if (act || (S.phase === 'ready' && !ready)) b.push(h('button', { class: ready ? null : 'go', id: 'ready', onclick: () => { unlock(); panel = null; send({ t: 'ready', on: !ready }); } }, ready ? t('notReady') : t('ready')));
+  }
+  const mp = mainPanel();
+  out.push(h('div', { class: 'bar' }, h('div', { class: 'cash' }, fmt(shown?.[S.you] ?? p.cash), h('small', {}, line)), h('div', { class: 'acts' }, mp && mp.classList.contains('tall') ? null : b)));
+  if (mp) out.push(mp);
+  if (myCard) out.push(h('div', { class: 'mid' }, myCard));
+  if (S.phase === 'over' && !animating) out.push(h('div', { class: 'end' }, h('div', { class: 'form' }, h('h2', {}, `${t('ph_over')}. ${t('wins', { p: who(S.result.ranking[0].i) })}`),
+    h('ol', {}, S.result.ranking.map((r, n) => h('li', {}, h('span', { class: 'dot', style: { '--c': color(r.i) } }), h('b', {}, `${n + 1}. ${who(r.i)}`), r.out ? t('bust') : fmt(r.worth)))), h('p', { class: 'small dim' }, t('worth')), h('button', { class: 'go', onclick: () => send({ t: 'rematch' }) }, t('again')))));
+  return out;
+}
+const ready_ = (i) => !animating && ['actions', 'ready'].includes(S.phase) && S.seats[i].ready;
+
+let lastHtml = '';
+function render() {
+  const nodes = [S ? (S.phase === 'lobby' ? lobby() : S.players ? game() : null) : home()].flat();
+  if (lost && (S || joined)) nodes.push(h('div', { class: 'toast' }, t('lost'))); else if (toast) nodes.push(h('div', { class: 'toast' }, toast));
+  // Replace the interface only when something visible changed, so a tap is never lost.
+  const box = h('div', {}, nodes.filter(Boolean)); const html = box.innerHTML + (myCard ? '#card' : '');
+  if (html === lastHtml) return;
+  const focus = document.activeElement?.id; const sel = document.activeElement?.selectionStart; const scroll = ui.querySelector('.panel,.home')?.scrollTop;
+  lastHtml = html; ui.replaceChildren(...box.childNodes);
+  if (focus) { const f = el(focus); f?.focus({ preventScroll: true }); if (sel != null && f?.setSelectionRange) f.setSelectionRange(sel, sel); }
+  if (scroll) { const s = ui.querySelector('.panel,.home'); if (s) s.scrollTop = scroll; }
+  clock();
+}
+let wasLate = false;
+function clock() {
+  const bar = el('time'); if (!bar || !S) return;
+  const timed = !animating && ['buy', 'auction', 'actions'].includes(S.phase); const left = myLeft();
+  const total = { buy: RULES.buyMs, auction: RULES.auctionMs, actions: RULES.actionsMs }[S.phase] * (S.players?.[S.you].bonus ? RULES.doubleBonus : 1);
+  bar.style.transform = `scaleX(${timed ? Math.min(1, left / total) : 0})`; el('secs').textContent = timed ? ` · ${Math.ceil(left / 1000)} s` : '';
+  const late = timed && S.phase === 'actions' && left <= 0; if (late !== wasLate) { wasLate = late; render(); }
+}
+setInterval(clock, 150);
+addEventListener('resize', () => { lastHtml = ''; render(); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && panel) { panel = null; table?.highlight(null); render(); } });
+
+// Fonts must be loaded before anything is drawn on the board.
+Promise.all(['500', '600', '700'].map((w) => document.fonts.load(`${w} 40px "Barlow Condensed"`, 'Aş'))).catch(() => {}).then(() => { if (!S?.players) demoTable(); render(); connect(); });
+render();
+// For automated tests.
+window.__game = { get S() { return S; }, get table() { return table; }, get animating() { return animating; }, send };

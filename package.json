@@ -1,0 +1,24 @@
+{
+  "name": "blockrush",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node tools/build.js",
+    "start": "node server/index.js",
+    "dev": "node tools/build.js && node server/index.js",
+    "test": "node --test test/*.test.js",
+    "sim": "node tools/sim.js"
+  },
+  "dependencies": {
+    "@fontsource/barlow": "^6.0.1",
+    "@fontsource/barlow-condensed": "^6.0.1",
+    "@fontsource/young-serif": "^6.0.1",
+    "esbuild": "^0.28.2",
+    "three": "^0.188.0",
+    "ws": "^8.23.4"
+  }
+}
