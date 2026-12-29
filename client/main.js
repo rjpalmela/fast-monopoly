@@ -67,7 +67,7 @@ function connect() {
   ws.onmessage = (e) => receive(JSON.parse(e.data));
   ws.onclose = () => { lost = true; render(); setTimeout(connect, Math.min(5000, 400 * 2 ** retry++)); };
 }
-function enter(m) { error = null; unlock(); if (ws?.readyState === 1) send(m); else pendingFirst = m; }
+function enter(m) { error = null; unlock(); if (ws?.readyState === 1) send(m); else { pendingFirst = m; render(); } }
 
 function receive(m) {
   if (m.t === 'joined') { code = m.code; joined = true; store.set('seat-' + code, m.token); history.replaceState(null, '', '?m=' + code); }
@@ -316,7 +316,7 @@ function home() {
   const ios = /iPhone/.test(navigator.userAgent) && !navigator.standalone;
   return h('div', { class: 'home' }, brand(), h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); go(); } }, code ? h('h2', {}, t('invited')) : null,
     h('label', {}, t('name'), h('input', { type: 'text', id: 'f-name', maxlength: 16, autocomplete: 'nickname', value: nameDraft, oninput: (e) => { nameDraft = e.target.value; } })), localeFields(),
-    error ? h('p', { class: 'err' }, error) : null, h('button', { class: 'go', type: 'submit' }, t(code ? 'sit' : 'create')), ios ? h('p', { class: 'small dim' }, t('iphone')) : null));
+    !table ? h('p', { class: 'err' }, t('no3d')) : null, error ? h('p', { class: 'err' }, error) : null, h('button', { class: 'go', type: 'submit' }, t(code ? 'sit' : 'create')), ios ? h('p', { class: 'small dim' }, t('iphone')) : null));
 }
 function lobby() {
   const host = S.host === S.you;
@@ -374,7 +374,7 @@ const ready_ = (i) => !animating && ['actions', 'ready'].includes(S.phase) && S.
 let lastHtml = '';
 function render() {
   const nodes = [S ? (S.phase === 'lobby' ? lobby() : S.players ? game() : null) : home()].flat();
-  if (lost && (S || joined)) nodes.push(h('div', { class: 'toast' }, t('lost'))); else if (toast) nodes.push(h('div', { class: 'toast' }, toast));
+  if (lost && (S || joined || pendingFirst)) nodes.push(h('div', { class: 'toast' }, t('lost'))); else if (toast) nodes.push(h('div', { class: 'toast' }, toast));
   // Replace the interface only when something visible changed, so a tap is never lost.
   const box = h('div', {}, nodes.filter(Boolean)); const html = box.innerHTML + (myCard ? '#card' : '');
   if (html === lastHtml) return;
