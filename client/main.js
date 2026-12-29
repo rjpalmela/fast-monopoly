@@ -2,6 +2,7 @@ import './style.css';
 import { BOARD, PROPS, CARD, RULES, isProp, setOf, mortgageValue, unmortgageCost } from '../shared/board.js';
 import { PACKS, guessCountry } from './packs.js';
 import { translator, LANGS, LANG_NAMES } from './i18n.js';
+import { GUIDE } from './guide.js';
 import { Table } from './scene.js';
 import { GROUP_COLORS, PLAYER_COLORS, ICONS, drawCard } from './textures.js';
 import { play, unlock, toggleSound, soundOn } from './sound.js';
@@ -73,7 +74,7 @@ function h(tag, props = {}, ...kids) {
 }
 const svg = (name) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', EXTRA[name] ?? ICONS[name]); s.append(p); return s; };
 const EXTRA = {
-  full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  help: 'M9 9a3 3 0 1 1 4.500 2.600c-1 .600-1.500 1.200-1.500 2.400M12 17.500h.01', full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   sound: 'M4 9v6h4l6 5V4L8 9zM17.500 8.500a5 5 0 0 1 0 7M20 6a9 9 0 0 1 0 12', mute: 'M4 9v6h4l6 5V4L8 9zM17 9l5 6M22 9l-5 6',
 };
 
@@ -380,6 +381,26 @@ function mainPanel() {
   return null;
 }
 
+// ---- how to play ---------------------------------------------------------------
+let guide = false;
+const openGuide = () => { guide = true; store.set('guide', 'seen'); render(); };
+const closeGuide = () => { guide = false; render(); };
+const guidePage = () => h('div', { class: 'end', k: 'guide', onclick: (e) => { if (e.target === e.currentTarget) closeGuide(); } }, h('div', { class: 'form guide' },
+  h('div', { class: 'head' }, h('h2', {}, t('how')), h('button', { class: 'x', 'aria-label': t('close'), onclick: closeGuide }, '×')),
+  h('div', { class: 'cards' }, GUIDE[lang].map(([a, b], n) => h('section', { k: n }, h('h3', {}, a), h('p', {}, b.replace('{m}', fmt(RULES.jailFee)))))),
+  h('p', { class: 'small' }, legalLink())));
+const legalLink = () => h('a', { href: `/legal.html?lang=${lang}`, target: '_blank', rel: 'noopener' }, t('legal'));
+const helpRow = () => h('div', { class: 'helprow' }, h('button', { type: 'button', class: store.get('guide') ? null : 'new', onclick: openGuide }, t('how')), legalLink());
+// Three tips in a player's first game, each shown until its phase is over.
+let tipsSeen = (store.get('tips') ?? '').split(',').filter(Boolean); let tipNow = null;
+function tip() {
+  if (animating || !canDecide()) return null;
+  const want = S.phase === 'buy' && S.buy.deciders.includes(S.you) && S.buy.my === null ? 'buy' : S.phase === 'actions' && !me().jail ? (tipsSeen.includes('actions') ? 'look' : 'actions') : null;
+  if (tipNow && (want !== tipNow.k || S.round !== tipNow.round)) { tipsSeen.push(tipNow.k); store.set('tips', tipsSeen.join()); tipNow = null; }
+  if (!tipNow && want && !tipsSeen.includes(want)) tipNow = { k: want, round: S.round };
+  return tipNow && !(panel && tipNow.k !== 'buy') ? h('p', { class: 'tip', k: 'tip' }, t('tip_' + tipNow.k)) : null;
+}
+
 // ---- screens --------------------------------------------------------------------
 function setLocale(c, l) {
   if (c) { country = c; store.set('country', c); if (!store.get('lang')) lang = PACKS[c].lang; } if (l) { lang = l; store.set('lang', l); }
@@ -396,7 +417,7 @@ function home() {
   const ios = /iPhone/.test(navigator.userAgent) && !navigator.standalone;
   return h('div', { class: 'home', k: 'home' }, brand(), h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); go(); } }, code ? h('h2', {}, t('invited')) : null,
     h('label', {}, t('name'), h('input', { type: 'text', id: 'f-name', maxlength: 16, autocomplete: 'nickname', value: nameDraft, oninput: (e) => { nameDraft = e.target.value; } })), localeFields(),
-    !table ? h('p', { class: 'err' }, t('no3d')) : null, error ? h('p', { class: 'err' }, error) : null, h('button', { class: 'go', type: 'submit' }, t(code ? 'sit' : 'create')), ios ? h('p', { class: 'small dim' }, t('iphone')) : null));
+    !table ? h('p', { class: 'err' }, t('no3d')) : null, error ? h('p', { class: 'err' }, error) : null, h('button', { class: 'go', type: 'submit' }, t(code ? 'sit' : 'create')), ios ? h('p', { class: 'small dim' }, t('iphone')) : null, helpRow()));
 }
 function lobby() {
   const host = S.host === S.you;
@@ -410,7 +431,7 @@ function lobby() {
     h('ul', { class: 'seats' }, [0, 1, 2, 3].map((i) => { const s = S.seats[i]; return h('li', { class: s ? null : 'empty' }, h('span', { class: 'dot', style: { '--c': color(i) } }), s ? `${s.name} · ${PACKS[s.country]?.city ?? ''}` : t('freeSeat')); })),
     h('div', {}, h('div', { class: 'small dim' }, t('rounds')), h('div', { class: 'seg' }, RULES.roundOptions.map((n) => h('button', { class: S.opts.rounds === n ? 'on' : null, disabled: !host, onclick: () => send({ t: 'opts', rounds: n }) }, String(n))))),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!S.opts.deal, disabled: !host, onchange: (e) => send({ t: 'opts', deal: e.target.checked ? 3 : 0 }) }), t('deal')),
-    host ? h('button', { class: 'go', onclick: () => { unlock(); goFull(true); send({ t: 'start' }); } }, t('start')) : h('p', { class: 'info' }, t('hostStarts', { p: S.seats[S.host]?.name })), localeFields()));
+    host ? h('button', { class: 'go', onclick: () => { unlock(); goFull(true); send({ t: 'start' }); } }, t('start')) : h('p', { class: 'info' }, t('hostStarts', { p: S.seats[S.host]?.name })), localeFields(), helpRow()));
 }
 function goFull(quiet) { const d = document.documentElement; try { if (document.fullscreenElement) { if (!quiet) document.exitFullscreen(); return; } if (quiet && !low) return; (d.requestFullscreen ?? d.webkitRequestFullscreen)?.call(d)?.then(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {}); } catch { /* unsupported */ } }
 
@@ -429,6 +450,7 @@ function game() {
       const tag = q.out ? t('bust') : s.auto ? t('auto') : jail ? `${t('jailShort')} ${q.jail}` : ready_(i) ? '✓' : '';
       return h('div', { class: 'chip' + (q.out ? ' out' : ''), style: { '--c': color(i) } }, h('div', { class: 'n' }, h('b', {}, who(i)), tag ? h('em', {}, tag) : null), h('div', { class: 'm' }, fmt(shown?.[i] ?? q.cash), d && !animating ? h('span', { class: 'd ' + (d > 0 ? 'up' : 'down') }, (d > 0 ? '+' : '−') + fmt(Math.abs(d))) : null), bubbles[i] ? h('div', { class: 'bubble' }, bubbles[i]) : null); })),
     h('div', { class: 'icons' },
+      h('button', { 'aria-label': t('how'), onclick: openGuide }, svg('help')),
       h('button', { 'aria-label': 'Camera', onclick: () => { if (table) table.setView(table.view === 'top' ? 'table' : 'top'); } }, svg('eye')),
       h('button', { 'aria-label': 'Sound', onclick: () => { toggleSound(); unlock(); render(); } }, svg(soundOn() ? 'sound' : 'mute')),
       document.fullscreenEnabled ? h('button', { 'aria-label': 'Full screen', onclick: () => goFull() }, svg('full')) : null)));
@@ -444,6 +466,7 @@ function game() {
   }
   const mp = mainPanel();
   out.push(h('div', { class: 'bar', k: 'bar' }, h('div', { class: 'cash' }, fmt(shown?.[S.you] ?? p.cash), h('small', {}, line)), h('div', { class: 'acts' }, mp && mp.classList.contains('tall') ? null : b)));
+  const tp = S.trades?.some((x) => x.to === S.you) ? null : tip(); if (tp) out.push(tp);
   if (mp) { mp._k ??= 'panel-' + (S.phase === 'buy' || S.phase === 'auction' ? S.phase : panel?.k ?? 'info') + (panel?.s ?? ''); out.push(mp); }
   if (myCard) { const c = h('div', { class: 'mid', k: 'card' }); c._keep = myCard; if (!myCard.isConnected) c.append(myCard); out.push(c); }
   if (S.phase === 'over' && !animating) out.push(h('div', { class: 'end', k: 'end' }, h('div', { class: 'form' }, h('h2', {}, `${t('ph_over')}. ${t('wins', { p: who(S.result.ranking[0].i) })}`),
@@ -454,6 +477,7 @@ const ready_ = (i) => !animating && ['actions', 'ready'].includes(S.phase) && S.
 
 function render() {
   const nodes = [S ? (S.phase === 'lobby' ? lobby() : S.players ? game() : null) : home()].flat();
+  if (guide) nodes.push(guidePage());
   if (lost && (S || joined || pendingFirst)) nodes.push(h('div', { class: 'toast', k: 'toast' }, t('lost'))); else if (toast) nodes.push(h('div', { class: 'toast', k: 'toast' }, toast));
   children(ui, h('div', {}, nodes));
   clock();
@@ -482,7 +506,8 @@ function clock() {
 }
 setInterval(clock, 50);
 addEventListener('resize', render);
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && panel) { panel = null; table?.highlight(null); render(); } });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && guide) closeGuide();
+  else if (e.key === 'Escape' && panel) { panel = null; table?.highlight(null); render(); } });
 
 // Fonts must be loaded before anything is drawn on the board.
 Promise.all(['500', '600', '700'].map((w) => document.fonts.load(`${w} 40px "Barlow Condensed"`, 'Aş'))).catch(() => {}).then(() => { if (!S?.players) demoTable(); render(); connect(); });

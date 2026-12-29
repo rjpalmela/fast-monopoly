@@ -14,6 +14,12 @@ npm run sim      # equilíbrio: milhares de partidas só com AI
 
 No Railway: build `npm run build`, start `node server/index.js`, health check `/health`. Não usar `npm start` em produção: o npm trata a paragem normal de cada publicação como erro e o Railway envia um email de "Deploy Crashed". Usa uma única instância: as mesas vivem na memória do servidor e perdem-se quando este reinicia.
 
+## Textos para jogadores
+
+- `client/guide.js`: "Como se joga", nas 7 línguas. Atualizar sempre que uma regra mudar.
+- `client/legal.html`: termos e privacidade, em português e inglês. Atualizar se o jogo passar a guardar mais dados.
+- `CONTACT_NAME` e `CONTACT_EMAIL` (variáveis no Railway): contactos mostrados nessa página.
+
 ## Regras
 
 Cada ronda tem estas fases:
@@ -21,7 +27,7 @@ Cada ronda tem estas fases:
 1. **Dados:** todos lançam, andam e acertam contas em simultâneo. As rendas seguem os donos no início da ronda e só conta o saldo final.
 2. **Comprar (10 s):** cada um decide sobre a casa onde calhou. Se passar, fica livre.
 3. **Leilão cego (5 s):** só se houver mais de um interessado. O mínimo é o preço da casa. Em empate, ganha quem tem menos dinheiro. Quem não oferecer nada fica com a oferta mínima.
-4. **Negócios (30 s):** trocas, construção, hipotecas, saída da prisão.
+4. **Negócios (30 s):** trocas, construção, hipotecas, saída da prisão. Uma proposta dura 20 s e pode ter até 4 contrapropostas; se o tempo da fase acabar, a negociação em curso pode terminar, mas não começam novas.
 5. **Espera:** a ronda seguinte só começa com todos prontos. Ao fim de 30 s, quem está pronto vota; em empate, avança e o ausente fica em piloto automático até voltar.
 
 - **Dupla:** mais 50% de tempo, só para quem a tirou. Três seguidas dão prisão.
