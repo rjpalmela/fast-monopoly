@@ -74,6 +74,7 @@ function h(tag, props = {}, ...kids) {
 }
 const svg = (name) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', EXTRA[name] ?? ICONS[name]); s.append(p); return s; };
 const EXTRA = {
+  hub: 'M3 2h7a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 10 12H3a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 3 2zM14 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3.5 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M14 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
   help: 'M9 9a3 3 0 1 1 4.500 2.600c-1 .600-1.500 1.200-1.500 2.400M12 17.500h.01', full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   sound: 'M4 9v6h4l6 5V4L8 9zM17.500 8.500a5 5 0 0 1 0 7M20 6a9 9 0 0 1 0 12', mute: 'M4 9v6h4l6 5V4L8 9zM17 9l5 6M22 9l-5 6',
 };
@@ -452,7 +453,7 @@ let nameDraft = store.get('name') ?? '';
 function home() {
   const go = () => { const name = nameDraft.trim(); if (!name) return el('f-name').focus(); store.set('name', name); enter(code ? { t: 'join', code, name, country } : { t: 'create', name, country }); };
   const ios = /iPhone/.test(navigator.userAgent) && !navigator.standalone;
-  return h('div', { class: 'home', k: 'home' }, brand(), h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); go(); } }, code ? h('h2', {}, t('invited')) : null,
+  return h('div', { class: 'home', k: 'home' }, h('a', { class: 'hub', href: 'https://youplus3.com/#blockrush' }, svg('hub'), 'You+3'), brand(), h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); go(); } }, code ? h('h2', {}, t('invited')) : null,
     h('label', {}, t('name'), h('input', { type: 'text', id: 'f-name', maxlength: 16, autocomplete: 'nickname', value: nameDraft, oninput: (e) => { nameDraft = e.target.value; } })), localeFields(),
     !table ? h('p', { class: 'err' }, t('no3d')) : null, error ? h('p', { class: 'err' }, error) : null, h('button', { class: 'go', type: 'submit' }, t(code ? 'sit' : 'create')), ios ? h('p', { class: 'small dim' }, t('iphone')) : null, helpRow()));
 }

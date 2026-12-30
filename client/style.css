@@ -119,3 +119,5 @@ button:disabled{opacity:.4;cursor:default}button.on{background:var(--paper);colo
 .panel .side{display:grid;gap:10px;align-content:start}
 @media (max-width:760px){.chip .n em{display:none}.chip{flex-basis:100px}.icons button{width:44px}}
 @media (prefers-reduced-motion:reduce){.mid canvas,.pie.beat,.cash.owed{animation:none}}
+/* back to youplus3.com, where all the games are */
+.home>.hub{position:absolute;left:calc(var(--l) + 3vw);top:max(14px,var(--t));display:flex;align-items:center;gap:8px;height:40px;padding:0 14px 0 11px;border-radius:9px;background:rgba(13,23,32,.8);color:inherit;font-weight:700;font-size:16px;text-decoration:none}.home>.hub:hover{background:#0D1720}.home>.hub svg{width:20px;height:20px;fill:currentColor;stroke:none}
