@@ -292,10 +292,14 @@ function deedsPanel() {
   return h('div', { class: 'panel tall' }, h('div', { class: 'head' }, h('h2', {}, t('deeds')), closeB()),
     l.length ? l.map(propRow) : h('p', { class: 'dim' }, t('noDeeds')), offerStrip());
 }
+// What can still bring money in, cheapest loss first.
+function raiseList() {
+  const rank = (s) => (S.houses[s] ? 1 : ownsSet(S.you, s) && BOARD[s].type === 'street' ? 2 : 0);
+  return props(S.you).filter((s) => !S.mort[s]).sort((a, b) => rank(a) - rank(b) || BOARD[a].price - BOARD[b].price);
+}
 // Below zero: what is owed, and only what can bring money in, cheapest loss first.
 function debtPanel() {
-  const rank = (s) => (S.houses[s] ? 1 : ownsSet(S.you, s) && BOARD[s].type === 'street' ? 2 : 0);
-  const l = props(S.you).filter((s) => !S.mort[s]).sort((a, b) => rank(a) - rank(b) || BOARD[a].price - BOARD[b].price);
+  const l = raiseList();
   const enough = S.liquid >= 0;
   return h('div', { class: 'panel tall debt', k: 'debt' }, h('div', { class: 'head' }, h('div', {}, h('h2', {}, t('debtTitle')), h('div', { class: 'owe' }, fmt(-me().cash))), h('div', { class: 'fix' }, enough ? h('button', { class: 'go', onclick: () => op('raise') }, t('debtAuto')) : null, canStart() && !me().jail ? h('button', { class: enough ? null : 'go', onclick: () => open('trade') }, t('trade')) : null),
     h('button', { class: 'x', 'aria-label': t('close'), onclick: () => { debtShut = S.round; panel = null; render(); } }, '×')),
@@ -323,11 +327,13 @@ function spacePanel(s) {
 }
 function buyPanel() {
   const s = me().pos; const price = BOARD[s].price; const missing = price - me().cash;
-  return h('div', { class: 'panel tall duo' }, deed(s), h('div', { class: 'side' },
-    missing > 0 ? h('p', { class: 'alert' }, t('short', { m: fmt(missing) })) : null,
-    h('button', { class: 'go', disabled: missing > 0, onclick: () => { unlock(); send({ t: 'buy', yes: true }); } }, t('buy', { m: fmt(price) })),
-    h('button', { onclick: () => send({ t: 'buy', yes: false }) }, t('pass')), pie('mid-size'),
-    missing > 0 && props(S.you).length ? h('button', { onclick: () => open('deeds') }, t('deeds')) : null));
+  const raise = missing > 0 && S.liquid >= price;
+  const buy = h('button', { class: 'go', disabled: missing > 0, onclick: () => { unlock(); send({ t: 'buy', yes: true }); } }, t('buy', { m: fmt(price) }));
+  const pass = h('button', { onclick: () => send({ t: 'buy', yes: false }) }, t('pass'));
+  return h('div', { class: 'panel tall duo' + (raise ? ' raise' : '') }, deed(s), h('div', { class: 'side' },
+    missing > 0 ? h('p', { class: 'alert' }, t(raise ? 'short' : 'tooShort', { m: fmt(missing) })) : null,
+    raise ? h('div', { class: 'row' }, pass, buy) : [buy, pass, pie('mid-size')],
+    raise ? raiseList().map(propRow) : null));
 }
 function auctionPanel(a) {
   const min = BOARD[a.s].price; const max = me().cash; bidDraft ??= min;

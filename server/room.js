@@ -85,13 +85,17 @@ export class Room {
       && (p.cash >= 0 || this.g.liquidValue(p.i) >= BOARD[p.pos].price)).map((p) => p.i);
     this.deciders = who;
     if (!who.length) return this.startActions();
-    const long = who.some((i) => this.g.players[i].bonus && !this.seats[i].ai);
-    this.setPhase('buy', this.rules.buyMs * (long ? this.rules.doubleBonus : 1));
+    // Cannot pay in cash, but could after mortgaging or selling houses.
+    this.short = who.filter((i) => { const c = BOARD[this.g.players[i].pos].price; return this.g.players[i].cash < c && this.g.liquidValue(i) >= c; });
+    this.setPhase('buy', this.rules.buyMs);
+    this.deadline = this.began + Math.max(this.rules.buyMs, ...who.filter((i) => !this.seats[i].ai).map((i) => this.personalTime(i, this.rules.buyMs)));
     for (const i of who) if (this.seats[i].ai) this.later(800 + this.rng() * 2500, () => this.decide(i, ai.wantsToBuy(this.g, i, this.seats[i].ai)));
   }
-  // Rolling a double gives half as much time again; starting deals in debt gives a fixed extra.
+  // Rolling a double gives half as much time again; starting deals in debt, or having to
+  // raise money for a purchase, gives a fixed extra.
   personalTime(i, ms) {
-    return ms * (this.g.players[i].bonus ? this.rules.doubleBonus : 1) + (this.phase === 'actions' && this.owing?.includes(i) ? this.rules.debtMs : 0);
+    return ms * (this.g.players[i].bonus ? this.rules.doubleBonus : 1) + (this.phase === 'actions' && this.owing?.includes(i) ? this.rules.debtMs : 0)
+      + (this.phase === 'buy' && this.short?.includes(i) ? this.rules.shortMs : 0);
   }
   personalDeadline(i, ms) { return this.began + this.personalTime(i, ms); }
 

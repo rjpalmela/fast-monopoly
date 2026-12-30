@@ -25,7 +25,7 @@ No Railway: build `npm run build`, start `node server/index.js`, health check `/
 Cada ronda tem estas fases:
 
 1. **Dados:** todos lançam, andam e acertam contas em simultâneo. As rendas seguem os donos no início da ronda e só conta o saldo final.
-2. **Comprar (10 s):** cada um decide sobre a casa onde calhou. Se passar, fica livre.
+2. **Comprar (10 s, mais 15 s para quem precise de hipotecar):** cada um decide sobre a casa onde calhou. Se passar, fica livre.
 3. **Leilão cego (5 s):** só se houver mais de um interessado. O mínimo é o preço da casa. Em empate, ganha quem tem menos dinheiro. Quem não oferecer nada fica com a oferta mínima.
 4. **Negócios (30 s):** trocas, construção, hipotecas, saída da prisão. Uma proposta dura 20 s e pode ter até 4 contrapropostas; se o tempo da fase acabar, a negociação em curso pode terminar, mas não começam novas.
 5. **Espera:** a ronda seguinte só começa com todos prontos. Ao fim de 30 s, quem está pronto vota; em empate, avança e o ausente fica em piloto automático até voltar.

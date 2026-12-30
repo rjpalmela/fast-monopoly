@@ -133,3 +133,15 @@ test('in debt: ten more seconds, only for the one who owes; sorted out on reques
   assert.ok(r.g.players[0].cash >= 0); assert.equal(r.g.mort[1] && r.g.mort[39], true);
   run(10000); assert.equal(r.phase, 'ready');
 });
+
+test('fifteen more seconds to buy, only when money can and must be raised', () => {
+  const { r, run } = table(2); r.start(); r.g.owner.fill(-1);
+  r.g.players.forEach((p, i) => { p.pos = i === 0 ? 39 : i === 1 ? 37 : 0; p.jail = 0; p.bonus = false; p.cash = 300; });
+  for (const s of [31, 32, 34]) r.g.owner[s] = 0;
+  r.startBuy();
+  assert.deepEqual(r.short, [0]); // player 1 could never afford it
+  run(12000); assert.equal(r.phase, 'buy');
+  r.handle(1, { t: 'buy', yes: false }); assert.ok(!(1 in r.wants) || r.wants[1] === false);
+  r.handle(0, { t: 'op', op: 'mortgage', s: 31 }); r.handle(0, { t: 'buy', yes: true });
+  run(16000); assert.equal(r.g.owner[39], 0); assert.equal(r.g.players[0].cash, 300 + 155 - 420);
+});

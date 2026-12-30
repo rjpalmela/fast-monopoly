@@ -14,6 +14,7 @@ export const RULES = {
   auctionMs: 5000,
   actionsMs: 30000,
   doubleBonus: 1.5,
+  shortMs: 15000, // extra time to buy when the player must raise the money first
   debtMs: 10000, // extra time for deals when a player is below zero
   waitMs: 30000,
   voteMs: 10000,
