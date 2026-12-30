@@ -11,7 +11,7 @@ export class Room {
     this.code = code; this.now = now; this.rng = rng;
     this.rules = { ...RULES, ...rules };
     this.phase = 'lobby';
-    this.opts = { rounds: 30, deal: 0 };
+    this.opts = { rounds: 50, deal: 0 };
     this.seats = []; // humans, then AIs once the game starts
     this.trades = []; this.tradeId = 0;
     this.jobs = [];
@@ -59,7 +59,7 @@ export class Room {
   rematch() {
     if (this.phase !== 'over') return;
     this.seats = this.seats.filter((s) => !s.ai && s.send);
-    for (const s of this.seats) { s.auto = false; s.ready = false; }
+    for (const s of this.seats) { s.auto = false; s.ready = false; s.finish = false; }
     this.g = null; this.trades = []; this.jobs = []; this.phase = 'lobby'; this.dirty = true;
   }
 
@@ -224,6 +224,12 @@ export class Room {
     if (this.phase === 'ready' && !on) return;
     this.seats[i].ready = !!on; this.dirty = true;
   }
+  // The game stops at the end of the round once every person at the table wants it.
+  setFinish(i, on) {
+    const s = this.seats[i]; if (!this.canAct(i) || !!s.finish === !!on) return;
+    s.finish = !!on; this.dirty = true;
+    if (on) this.note('finish', { i });
+  }
   say(i, phrase, s) {
     if (!PHRASES.includes(phrase)) return;
     const seat = this.seats[i];
@@ -237,9 +243,11 @@ export class Room {
     for (const x of this.g.settle()) this.note(x.bust ? 'bust' : 'forced', { i: x.i, sold: x.sold });
     this.trades = [];
     const humansLeft = this.humans().length;
-    if (this.g.round >= this.opts.rounds || !humansLeft || this.g.alive().length < 2) {
+    const limit = this.opts.rounds > 0 && this.g.round >= this.opts.rounds;
+    const agreed = this.active().length > 0 && this.active().every((i) => this.seats[i].finish);
+    if (limit || agreed || !humansLeft || this.g.alive().length < 2) {
       this.setPhase('over', null);
-      this.result = { ranking: this.g.ranking(), why: !humansLeft ? 'humans' : this.g.alive().length < 2 ? 'last' : 'rounds' };
+      this.result = { ranking: this.g.ranking(), why: agreed && !limit ? 'agreed' : !humansLeft ? 'humans' : this.g.alive().length < 2 ? 'last' : 'rounds' };
       return;
     }
     this.setPhase('ready', null);
@@ -301,7 +309,7 @@ export class Room {
     const v = {
       t: 'state', code: this.code, you: i, host: this.host, phase: this.phase, opts: this.opts,
       left: this.deadline === null || this.deadline === undefined ? null : Math.max(0, this.deadline - t),
-      seats: this.seats.map((s) => ({ name: s.name, country: s.country, ai: s.ai, on: !!s.ai || !!s.send, auto: s.auto, ready: s.ready })),
+      seats: this.seats.map((s) => ({ name: s.name, country: s.country, ai: s.ai, on: !!s.ai || !!s.send, auto: s.auto, ready: s.ready, finish: !!s.finish })),
     };
     if (!g) return v;
     v.round = g.round;
@@ -354,6 +362,7 @@ export class Room {
         else if (m.t === 'hold') this.hold(i, m.id);
         else if (m.t === 'answer') this.answer(i, m.id, m.yes);
         else if (m.t === 'ready') this.setReady(i, m.on);
+        else if (m.t === 'finish') this.setFinish(i, m.on);
         else if (m.t === 'vote') this.castVote(i, m.go);
     }
     this.tick();

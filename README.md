@@ -33,7 +33,7 @@ Cada ronda tem estas fases:
 - **Dupla:** mais 50% de tempo, só para quem a tirou. Três seguidas dão prisão.
 - **Prisão:** até 6 rondas. Sai-se com dupla, com livre-trânsito ou a pagar 50 × rondas em falta. Um preso recebe rendas por inteiro, mas não troca nem constrói.
 - **Dívidas:** quem acabar a ronda abaixo de zero vende e hipoteca automaticamente. Se não chegar, vai à falência e as propriedades voltam a ficar livres; quem tinha a receber já recebeu.
-- **Fim:** ao fim das rondas escolhidas (20, 30 ou 40), quando todos os humanos falirem ou quando só restar um jogador. Ganha o maior património.
+- **Fim:** ao fim das rondas escolhidas (20, 30, 40, 50, 100 ou sem limite; por defeito 50), quando todas as pessoas à mesa quiserem terminar, quando todos os humanos falirem ou quando só restar um jogador. Ganha o maior património.
 - **Opção da mesa:** começar com 3 propriedades cada. Desligada por defeito.
 - Não há limite de casas no banco.
 

@@ -361,7 +361,9 @@ function offerPanel(x, more = 0) {
       x.n < RULES.maxCounters ? h('button', { onclick: counter }, t('counter')) : null,
       h('button', { class: 'go', disabled: poor, onclick: () => send({ t: 'answer', id: x.id, yes: true }) }, t('accept'))]));
 }
-const sayPanel = () => h('div', { class: 'panel tall' }, h('div', { class: 'head' }, h('h2', {}, t('say')), closeB()), h('div', { class: 'cols' }, ['nice', 'thanks', 'more', 'nodeal', 'hurry', 'ouch', 'wc', 'gg'].map((q) => h('button', { onclick: () => { send({ t: 'say', phrase: q }); panel = null; render(); } }, t('q_' + q)))));
+const sayPanel = () => h('div', { class: 'panel tall' }, h('div', { class: 'head' }, h('h2', {}, t('say')), closeB()), h('div', { class: 'cols' }, ['nice', 'thanks', 'more', 'nodeal', 'hurry', 'ouch', 'wc', 'gg'].map((q) => h('button', { onclick: () => { send({ t: 'say', phrase: q }); panel = null; render(); } }, t('q_' + q)))),
+  h('button', { k: 'finish', class: S.seats[S.you].finish ? 'on' : null, onclick: () => { send({ t: 'finish', on: !S.seats[S.you].finish }); panel = null; render(); } }, t(S.seats[S.you].finish ? 'keepOn' : 'finish')),
+  h('p', { class: 'small dim' }, t('finishHint')));
 
 function mainPanel() {
   if (animating || S.phase === 'over') return null;
@@ -429,7 +431,7 @@ function lobby() {
   return h('div', { class: 'home', k: 'lobby' }, brand(), h('div', { class: 'form lobby' },
     h('div', { class: 'two', style: { 'align-items': 'center' } }, h('h2', {}, `${t('table')} ${S.code}`), h('button', { onclick: invite }, t('invite'))),
     h('ul', { class: 'seats' }, [0, 1, 2, 3].map((i) => { const s = S.seats[i]; return h('li', { class: s ? null : 'empty' }, h('span', { class: 'dot', style: { '--c': color(i) } }), s ? `${s.name} · ${PACKS[s.country]?.city ?? ''}` : t('freeSeat')); })),
-    h('div', {}, h('div', { class: 'small dim' }, t('rounds')), h('div', { class: 'seg' }, RULES.roundOptions.map((n) => h('button', { class: S.opts.rounds === n ? 'on' : null, disabled: !host, onclick: () => send({ t: 'opts', rounds: n }) }, String(n))))),
+    h('div', {}, h('div', { class: 'small dim' }, t('rounds')), h('div', { class: 'seg' }, RULES.roundOptions.map((n) => h('button', { class: S.opts.rounds === n ? 'on' : null, disabled: !host, 'aria-label': n ? null : t('noLimit'), onclick: () => send({ t: 'opts', rounds: n }) }, n ? String(n) : '∞'))), S.opts.rounds ? null : h('div', { class: 'small', style: { 'margin-top': '6px' } }, t('noLimit'))),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!S.opts.deal, disabled: !host, onchange: (e) => send({ t: 'opts', deal: e.target.checked ? 3 : 0 }) }), t('deal')),
     host ? h('button', { class: 'go', onclick: () => { unlock(); goFull(true); send({ t: 'start' }); } }, t('start')) : h('p', { class: 'info' }, t('hostStarts', { p: S.seats[S.host]?.name })), localeFields(), helpRow()));
 }
@@ -439,13 +441,15 @@ function status() {
   if (animating) return '';
   if (S.phase === 'buy') { const l = S.buy.deciders.filter((i) => !S.buy.done.includes(i)); return l.length ? t('others', { p: l.map(who).join(', ') }) : ''; }
   if (S.phase === 'actions' && S.talks?.length && S.left <= performance.now() - stateAt) return t('talking', { p: [...new Set(S.talks.flat())].map(who).join(', ') });
+  const done = S.seats.map((x, i) => (x.finish && alive(i) ? who(i) : null)).filter(Boolean);
+  if (done.length && S.phase !== 'ready') return t('wantsEnd', { p: done.join(', ') });
   if (S.phase === 'ready') return t('waitingFor', { p: S.waiting.map(who).join(', ') });
   return '';
 }
 function game() {
   const p = me(); const act = S.phase === 'actions' && !animating; const ready = S.seats[S.you].ready; const out = [];
   out.push(h('div', { class: 'top', k: 'top' },
-    h('div', { class: 'phase' }, timing() ? pie('big') : null, h('div', {}, h('b', {}, t('ph_' + (animating ? 'roll' : S.phase))), h('span', {}, `${S.round}/${S.opts.rounds}`))),
+    h('div', { class: 'phase' }, timing() ? pie('big') : null, h('div', {}, h('b', {}, t('ph_' + (animating ? 'roll' : S.phase))), h('span', {}, `${S.round}/${S.opts.rounds || '∞'}`))),
     h('div', { class: 'chips' }, S.players.map((q, i) => { const s = S.seats[i]; const d = deltas?.[i]; const jail = q.jail && !animating;
       const tag = q.out ? t('bust') : s.auto ? t('auto') : jail ? `${t('jailShort')} ${q.jail}` : ready_(i) ? '✓' : '';
       return h('div', { class: 'chip' + (q.out ? ' out' : ''), style: { '--c': color(i) } }, h('div', { class: 'n' }, h('b', {}, who(i)), tag ? h('em', {}, tag) : null), h('div', { class: 'm' }, fmt(shown?.[i] ?? q.cash), d && !animating ? h('span', { class: 'd ' + (d > 0 ? 'up' : 'down') }, (d > 0 ? '+' : '−') + fmt(Math.abs(d))) : null), bubbles[i] ? h('div', { class: 'bubble' }, bubbles[i]) : null); })),

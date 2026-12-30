@@ -9,7 +9,7 @@ export const RULES = {
   jailRounds: 6,
   jailRentFactor: 1, // share of rent a jailed owner still collects
   maxDoubles: 3,
-  roundOptions: [20, 30, 40],
+  roundOptions: [20, 30, 40, 50, 100, 0], // 0: no limit, last one standing
   buyMs: 10000,
   auctionMs: 5000,
   actionsMs: 30000,

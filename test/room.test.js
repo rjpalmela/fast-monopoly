@@ -110,3 +110,14 @@ test('a deal on the table may finish after time is up, but not go on for ever', 
   for (let k = 0; k < 6; k++) { const x = r.trades[0]; r.handle(who, { t: 'counter', id: x.id, give: who ? [] : [1], get: who ? [1] : [], cash: who ? 60 + k : -90 }); if (r.trades[0] !== x) who = 1 - who; }
   assert.equal(r.trades[0].n, 4); run(21000); assert.equal(r.phase, 'ready');
 });
+
+test('no round limit: goes on past 100 rounds, ends when everybody agrees', () => {
+  const { r, run, until } = table(2);
+  r.handle(0, { t: 'opts', rounds: 0 }); assert.equal(r.opts.rounds, 0);
+  r.start(); r.g.round = 150; r.startActions(); r.jobs = []; r.trades = [];
+  r.handle(0, { t: 'ready', on: true }); r.handle(1, { t: 'ready', on: true }); until('ready');
+  r.handle(0, { t: 'ready', on: true }); r.handle(1, { t: 'ready', on: true }); until('actions');
+  r.handle(0, { t: 'finish', on: true }); run(200); assert.equal(r.phase, 'actions');
+  r.handle(1, { t: 'finish', on: true }); until('over');
+  assert.equal(r.result.why, 'agreed'); assert.equal(r.result.ranking.length, 4);
+});
