@@ -285,9 +285,15 @@ function propButtons(s) {
 }
 const closeB = () => h('button', { class: 'x', 'aria-label': t('close'), onclick: () => { panel = null; table?.highlight(null); render(); } }, '×');
 
+// A mortgaged deed looks the same everywhere: striped colour, a label, and what it costs to redeem.
+const mortTag = (s) => (S.mort[s] ? h('em', { class: 'mtag' }, t('mortgaged')) : null);
+const mortClass = (s) => (S.mort[s] ? ' mort' : '');
+const priceLine = (s) => h('small', {}, fmt(BOARD[s].price) + (S.mort[s] ? ' · ' + t('redeem', { m: fmt(unmortgageCost(s)) }) : ''));
+const redeemSum = (list) => list.reduce((a, s) => a + (S.mort[s] ? unmortgageCost(s) : 0), 0);
+
 const inDebt = () => !animating && alive(S.you) && me().cash < 0;
 let debtShut = 0; // round in which the player closed the debt panel
-const propRow = (s) => h('div', { class: 'prop', k: s, style: { '--g': groupColor(s) } }, h('b', {}, nameOf(s), h('div', { class: 'dim' }, S.mort[s] ? t('mortgaged') : S.houses[s] === 5 ? t('tower') : S.houses[s] === 1 ? t('house1') : S.houses[s] ? t('houses', { n: S.houses[s] }) : fmt(BOARD[s].price))), propButtons(s));
+const propRow = (s) => h('div', { class: 'prop' + mortClass(s), k: s, style: { '--g': groupColor(s) } }, h('b', {}, nameOf(s), S.mort[s] ? mortTag(s) : h('div', { class: 'dim' }, S.houses[s] === 5 ? t('tower') : S.houses[s] === 1 ? t('house1') : S.houses[s] ? t('houses', { n: S.houses[s] }) : fmt(BOARD[s].price))), propButtons(s));
 function deedsPanel() {
   const l = props(S.you).sort((a, b) => ownsSet(S.you, b) - ownsSet(S.you, a) || a - b);
   return h('div', { class: 'panel tall' }, h('div', { class: 'head' }, h('h2', {}, t('deeds')), closeB()),
@@ -310,7 +316,7 @@ function debtPanel() {
 // An offer shown inside another panel. It sits at the bottom, so nothing moves under the finger.
 function offerStrip() {
   const list = S.phase === 'actions' ? inbox() : []; const x = list[0]; if (!x) return null;
-  const chips = (l, cash) => [cash > 0 ? h('span', { class: 'chip-m' }, fmt(cash)) : null, l.map((s) => h('span', { class: 'chip-p', k: s, style: { '--g': groupColor(s) } }, nameOf(s))), !l.length && cash <= 0 ? h('span', { class: 'dim' }, t('nothing')) : null];
+  const chips = (l, cash) => [cash > 0 ? h('span', { class: 'chip-m' }, fmt(cash)) : null, l.map((s) => h('span', { class: 'chip-p' + mortClass(s), k: s, style: { '--g': groupColor(s) } }, nameOf(s), mortTag(s))), !l.length && cash <= 0 ? h('span', { class: 'dim' }, t('nothing')) : null];
   const answer = (yes) => send({ t: 'answer', id: x.id, yes });
   return h('div', { class: 'strip', k: 'strip-' + x.id }, h('div', { class: 'head' }, h('b', {}, t(x.n ? 'offerBack' : 'offer', { p: who(x.from) }), list.length > 1 ? ` (+${list.length - 1})` : ''), pie('tiny offer')),
     h('div', { class: 'lines' }, h('div', { class: 'line' }, h('i', {}, t('give')), chips(x.get, -x.cash)), h('div', { class: 'line' }, h('i', {}, t('get')), chips(x.give, x.cash))),
@@ -320,7 +326,8 @@ function spacePanel(s) {
   if (!isProp(s)) return h('div', { class: 'panel' }, h('div', { class: 'head' }, h('h2', {}, nameOf(s)), closeB()));
   const o = S.owner[s]; const talk = canDecide() && !me().jail;
   return h('div', { class: 'panel tall duo' }, deed(s), h('div', { class: 'side' },
-    h('div', { class: 'head' }, h('span', {}, o < 0 ? t('free') : `${t('owner')}: ${who(o)}${S.mort[s] ? ' · ' + t('mortgaged') : ''}`), closeB()),
+    h('div', { class: 'head' }, h('span', {}, o < 0 ? t('free') : `${t('owner')}: ${who(o)}`, mortTag(s)), closeB()),
+    S.mort[s] && o !== S.you ? h('p', { class: 'small' }, t('redeem', { m: fmt(unmortgageCost(s)) })) : null,
     o === S.you ? propButtons(s) : null,
     o === S.you && talk ? h('button', { onclick: () => { send({ t: 'say', phrase: 'sell', s }); panel = null; render(); } }, t('offerIt')) : null,
     o >= 0 && o !== S.you && talk ? h('button', { onclick: () => { send({ t: 'say', phrase: 'want', s }); panel = null; render(); } }, t('want')) : null,
@@ -352,14 +359,14 @@ function tradePanel() {
   if (!partners.includes(draft.to)) { draft.to = null; draft.get = []; }
   draft.give = draft.give.filter((s) => S.owner[s] === S.you && !setBuilt(s)); draft.get = draft.get.filter((s) => S.owner[s] === draft.to && !setBuilt(s));
   const toggle = (list, s) => { const i = list.indexOf(s); if (i < 0) list.push(s); else list.splice(i, 1); render(); };
-  const col = (title, i, list) => h('div', {}, h('b', {}, title), props(i).filter((s) => !setBuilt(s)).map((s) => h('button', { k: s, class: 'pick' + (list.includes(s) ? ' on' : ''), 'aria-pressed': String(list.includes(s)), style: { '--g': groupColor(s) }, onclick: () => toggle(list, s) }, nameOf(s), h('small', {}, fmt(BOARD[s].price) + (S.mort[s] ? ' · ' + t('mortgaged') : '')))));
+  const col = (title, i, list) => h('div', {}, h('b', {}, title), props(i).filter((s) => !setBuilt(s)).map((s) => h('button', { k: s, class: 'pick' + (list.includes(s) ? ' on' : '') + mortClass(s), 'aria-pressed': String(list.includes(s)), style: { '--g': groupColor(s) }, onclick: () => toggle(list, s) }, nameOf(s), mortTag(s), priceLine(s))));
   const max = Math.max(0, me().cash); const min = draft.to == null ? 0 : -Math.max(0, S.players[draft.to].cash);
   const step = (d) => { draft.cash = Math.max(min, Math.min(max, draft.cash + d)); render(); };
   return h('div', { class: 'panel tall' }, h('div', { class: 'head' }, h('h2', {}, draft.counter ? t('counterTo', { p: who(draft.to ?? 0) }) : t('trade')), draft.counter ? pie('mid-size offer') : null, closeB()),
     draft.counter ? null : partners.length ? h('div', { class: 'seg' }, partners.map((i) => h('button', { class: draft.to === i ? 'on' : null, onclick: () => { if (draft.to !== i) { draft.to = i; draft.get = []; draft.cash = 0; } render(); } }, who(i)))) : h('p', {}, t('nobody')),
     draft.to == null ? [partners.length ? h('p', { class: 'dim' }, t('tradeHint')) : null, waiting] : [
       h('div', { class: 'cols' }, col(t('give'), S.you, draft.give), col(t('get'), draft.to, draft.get)),
-      h('div', { class: 'foot' }, waiting, h('div', { class: 'step' }, [-100, -10].map((d) => h('button', { onclick: () => step(d) }, '−' + fmt(-d))), h('b', {}, draft.cash ? h('small', {}, draft.cash > 0 ? t('give') : t('get')) : h('small', {}, t('money')), fmt(Math.abs(draft.cash))), [10, 100].map((d) => h('button', { onclick: () => step(d) }, '+' + fmt(d)))),
+      h('div', { class: 'foot' }, waiting, redeemSum(draft.get) ? h('p', { class: 'later', k: 'later' }, t('redeemGot', { m: fmt(redeemSum(draft.get)) })) : null, h('div', { class: 'step' }, [-100, -10].map((d) => h('button', { onclick: () => step(d) }, '−' + fmt(-d))), h('b', {}, draft.cash ? h('small', {}, draft.cash > 0 ? t('give') : t('get')) : h('small', {}, t('money')), fmt(Math.abs(draft.cash))), [10, 100].map((d) => h('button', { onclick: () => step(d) }, '+' + fmt(d)))),
       h('button', { class: 'go', disabled: !(draft.give.length + draft.get.length), onclick: () => { send({ ...draft, t: draft.counter ? 'counter' : 'trade', id: draft.counter }); panel = null; draft = { to: null, give: [], get: [], cash: 0 }; render(); } }, t('propose')))]);
 }
 // One side of a deal: a coloured deed per property, then the money on its own line.
@@ -375,9 +382,10 @@ function dealSide(title, list, cash, giver, taker, x) {
   const total = list.reduce((a, s) => a + BOARD[s].price, 0);
   return h('div', { class: 'side-deal' }, h('b', {}, title),
     cash > 0 ? h('div', { class: 'bill' }, fmt(cash)) : null,
-    [...list].sort((a, b) => a - b).map((s) => h('div', { class: 'mini', style: { '--g': groupColor(s) } }, h('span', {}, nameOf(s)), h('small', {}, fmt(BOARD[s].price) + (S.mort[s] ? ' · ' + t('mortgaged') : '')), tag(s))),
+    [...list].sort((a, b) => a - b).map((s) => h('div', { class: 'mini' + mortClass(s), style: { '--g': groupColor(s) } }, h('span', {}, nameOf(s)), mortTag(s), priceLine(s), tag(s))),
     !list.length && cash <= 0 ? h('p', { class: 'dim' }, t('nothing')) : null,
-    list.length > 1 ? h('small', { class: 'dim' }, `${t('listed')}: ${fmt(total)}`) : null);
+    list.length > 1 ? h('small', { class: 'dim' }, `${t('listed')}: ${fmt(total)}`) : null,
+    taker === S.you && redeemSum(list) ? h('p', { class: 'later' }, t('redeemGot', { m: fmt(redeemSum(list)) })) : null);
 }
 // Replies to my own offers come first, then the ones about to run out.
 const inbox = () => (S.trades ?? []).filter((x) => x.to === S.you).sort((a, b) => (b.n > 0) - (a.n > 0) || a.left - b.left);
@@ -510,7 +518,7 @@ function game() {
   if (mp) { mp._k ??= 'panel-' + (S.phase === 'buy' || S.phase === 'auction' ? S.phase : panel?.k ?? 'info') + (panel?.s ?? ''); out.push(mp); }
   if (myCard) { const c = h('div', { class: 'mid', k: 'card' }); c._keep = myCard; if (!myCard.isConnected) c.append(myCard); out.push(c); }
   if (S.phase === 'over' && !animating) out.push(h('div', { class: 'end', k: 'end' }, h('div', { class: 'form' }, h('h2', {}, `${t('ph_over')}. ${t('wins', { p: who(S.result.ranking[0].i) })}`),
-    h('ol', {}, S.result.ranking.map((r, n) => h('li', {}, h('span', { class: 'dot', style: { '--c': color(r.i) } }), h('b', {}, `${n + 1}. ${who(r.i)}`), r.out ? t('bust') : fmt(r.worth)))), h('p', { class: 'small dim' }, t('worth')), h('button', { class: 'go', onclick: () => send({ t: 'rematch' }) }, t('again')))));
+    h('div', { class: 'worth' }, t('worth')), h('ol', {}, S.result.ranking.map((r, n) => h('li', {}, h('span', { class: 'dot', style: { '--c': color(r.i) } }), h('b', {}, `${n + 1}. ${who(r.i)}`), r.out ? t('bust') : fmt(r.worth)))), h('p', { class: 'small dim' }, t('worthHow')), h('button', { class: 'go', onclick: () => send({ t: 'rematch' }) }, t('again')))));
   return out;
 }
 const ready_ = (i) => !animating && ['actions', 'ready'].includes(S.phase) && S.seats[i].ready;

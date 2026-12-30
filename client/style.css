@@ -118,6 +118,14 @@ button:disabled{opacity:.4;cursor:default}button.on{background:var(--paper);colo
 }
 .panel .side{display:grid;gap:10px;align-content:start}
 @media (max-width:760px){.chip .n em{display:none}.chip{flex-basis:100px}.icons button{width:44px}}
+/* mortgaged deeds: striped colour, faded name, amber label */
+.mort.mort{--w:10px;border-left-color:transparent;background-image:repeating-linear-gradient(-45deg,var(--g) 0 4px,#0b1721 4px 8px);background-origin:border-box;background-clip:border-box;background-size:var(--w) 100%;background-repeat:no-repeat}
+.prop.mort{background-color:rgba(255,255,255,.02)}.pick.mort:not(.on){background-color:rgba(255,255,255,.03)}.prop.mort>b,.pick.mort:not(.on){color:#c3d0d6}
+.chip-p.mort{--w:8px}.mini.mort{border-top-color:transparent;background-size:100% 14px;background-color:#dcdfd8}
+.mtag{display:block;width:fit-content;font:600 13px/1 Barlow,sans-serif;background:#ffb84d;color:#2a1a00;border-radius:4px;padding:3px 6px;margin:3px 0}.chip-p .mtag,.head .mtag{display:inline-block;margin:0 0 0 6px}
+.later{grid-column:1/-1;font-size:14px;font-weight:600;color:#ffb84d}
+.worth{text-align:right;padding-right:12px;font-size:14px;color:var(--dim);margin-bottom:-6px}
+@media (max-height:480px){.mini.mort{border-left-color:transparent;background-size:12px 100%}.mtag{font-size:12px;padding:2px 5px;margin:2px 0}.later{font-size:13px}}
 @media (prefers-reduced-motion:reduce){.mid canvas,.pie.beat,.cash.owed{animation:none}}
 /* back to youplus3.com, where all the games are */
 .home>.hub{position:absolute;left:calc(var(--l) + 3vw);top:max(14px,var(--t));display:flex;align-items:center;gap:8px;height:40px;padding:0 14px 0 11px;border-radius:9px;background:rgba(13,23,32,.8);color:inherit;font-weight:700;font-size:16px;text-decoration:none}.home>.hub:hover{background:#0D1720}.home>.hub svg{width:20px;height:20px;fill:currentColor;stroke:none}
