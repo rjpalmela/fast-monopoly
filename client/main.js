@@ -4,6 +4,7 @@ import { PACKS, guessCountry } from './packs.js';
 import { translator, LANGS, LANG_NAMES } from './i18n.js';
 import { GUIDE } from './guide.js';
 import { Table } from './scene.js';
+import { Demo } from './demo.js';
 import { GROUP_COLORS, PLAYER_COLORS, ICONS, drawCard } from './textures.js';
 import { play, unlock, nextSound, soundMode } from './sound.js';
 
@@ -137,18 +138,19 @@ const who = (i) => { const s = S.seats[i]; return s.ai ? AI_NAMES[s.ai] : s.name
 
 try { table = new Table(el('table'), { low }); table.onPick = pick; } catch (e) { console.error('WebGL unavailable', e); }
 const look = () => ({ nameOf, t, fmt });
+const cardFace = (s, size) => { const c = CARD[s.id]; return drawCard(s.id, size, { text: t(s.id, { m: fmt(Math.abs(c.amt ?? c.house ?? 0)), n: fmt(c.hotel ?? 0), s: c.to != null ? nameOf(c.to) : '' }), title: t('sp_' + s.deck) }); };
+const demo = table && new Demo(table, cardFace);
 function ensureTable() {
   if (ready3d) return;
+  demo?.stop();
   ready3d = true; shown = S.players.map((p) => p.cash);
   table?.setup({ me: S.you, look: look() }); table?.setView('table');
 }
 function demoTable() {
-  // Behind the lobby: a table in use, seen from the player's own country.
-  table?.setup({ me: 0, look: look() });
-  const o = Array(40).fill(-1); const hs = Array(40).fill(0);
-  [1, 3, 11, 13, 14, 5].forEach((s) => { o[s] = 0; }); [37, 39, 24].forEach((s) => { o[s] = 1; }); [26, 27, 29, 15].forEach((s) => { o[s] = 2; }); [16, 18, 31].forEach((s) => { o[s] = 3; });
-  hs[37] = 3; hs[39] = 4; hs[11] = 2; hs[13] = 2; hs[14] = 1; hs[26] = 5; hs[27] = 5; hs[29] = 4;
-  table?.setDeeds(o, Array(40).fill(false)); table?.setHouses(hs); table?.setCash([1240, 860, 1510, 430]); table?.setPawns([24, 39, 11, 3], [0, 0, 0, 0], [0, 0, 0, 0]);
+  // Behind the lobby: four computer players at it, seen from the player's own country.
+  if (!table) return;
+  demo.stop(); table.setup({ me: 0, look: look() });
+  demo.start(matchMedia('(prefers-reduced-motion:reduce)').matches);
 }
 function applyTable() {
   if (!S?.players) return;
@@ -197,8 +199,7 @@ async function walk(r, i, id) {
     else if (s.t === 'free') { if (table) table.jailed[i] = 0; await wait(400); }
     else if (s.t === 'stay') await wait(400);
     else if (s.t === 'card') {
-      const c = CARD[s.id]; const text = t(s.id, { m: fmt(Math.abs(c.amt ?? c.house ?? 0)), n: fmt(c.hotel ?? 0), s: c.to != null ? nameOf(c.to) : '' });
-      const cv = drawCard(s.id, i === S.you ? 880 : 512, { text, title: t('sp_' + s.deck) }); play.card();
+      const cv = cardFace(s, i === S.you ? 880 : 512); play.card();
       if (i === S.you) { myCard = cv; render(); await wait(1700); myCard = null; render(); } else if (table) await table.showCard(i, s.id, cv);
     }
   }

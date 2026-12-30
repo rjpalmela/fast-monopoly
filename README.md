@@ -49,4 +49,5 @@ O servidor só conhece números de casas e valores base. `client/packs.js` dá a
 - `shared/ai.js`: três personalidades (arrojado, prudente, negociador)
 - `server/room.js`: fases, tempos, leilão, trocas, votação
 - `client/music.js`: música de fundo, composta em tempo real; o volume é `level`
+- `client/demo.js`: a partida entre 4 AIs que se vê atrás do ecrã inicial; corre no browser, sem servidor
 - `client/scene.js`: mesa 3D (Three.js); `client/textures.js`: tudo o que é desenhado
