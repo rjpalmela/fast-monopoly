@@ -92,7 +92,7 @@ function applyLocale() {
     const s = BOARD[i];
     return s.type === 'street' ? pack.streets[s.slot] : s.type === 'transport' ? pack.stations[s.slot] : s.type === 'utility' ? t('sp_util' + s.slot) : s.type === 'tax' ? t('sp_tax' + s.slot) : s.type === 'card' ? t('sp_' + s.deck) : t('sp_' + s.type);
   };
-  document.documentElement.lang = lang; document.title = TITLE; el('rotate').textContent = t('rotate');
+  document.documentElement.lang = lang; el('rotate').textContent = t('rotate');
 }
 applyLocale();
 
