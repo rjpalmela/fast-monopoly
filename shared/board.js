@@ -14,6 +14,7 @@ export const RULES = {
   auctionMs: 5000,
   actionsMs: 30000,
   doubleBonus: 1.5,
+  debtMs: 10000, // extra time for deals when a player is below zero
   waitMs: 30000,
   voteMs: 10000,
   offerMs: 20000, // to answer a deal; writing a counter-offer gives a fresh 30 s once

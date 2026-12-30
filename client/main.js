@@ -24,7 +24,7 @@ function listen(e, type) {
   (e._types ??= new Set()).add(type);
   e.addEventListener(type, (ev) => {
     // An offer that has only just popped up must not catch a tap meant for what was there before.
-    const p = e.closest('.deal'); if (type === 'click' && ev.isTrusted && p?._born && performance.now() - p._born < 450) return;
+    const p = e.closest('.deal,.strip'); if (type === 'click' && ev.isTrusted && p?._born && performance.now() - p._born < 450) return;
     e._on?.[type]?.(ev);
   });
 }
@@ -54,7 +54,7 @@ function children(old, next) {
   for (const [k, n] of want) {
     let o = have.get(k);
     if (o && o._keep === n._keep) { have.delete(k); if (!o._keep) morph(o, n); }
-    else { o = n; if (n.classList?.contains('deal')) n._born = performance.now(); }
+    else { o = n; if (n.classList?.contains('deal') || n.classList?.contains('strip')) n._born = performance.now(); }
     if (o === at) at = at.nextSibling; else old.insertBefore(o, at);
   }
   for (const o of have.values()) o.remove();
@@ -118,6 +118,7 @@ function receive(m) {
   else if (m.t === 'error') { error = t(m.k); if (m.k === 'gone' && (S || joined)) { S = null; joined = false; } if (m.k === 'gone') { code = null; history.replaceState(null, '', '/'); } render(); }
   else if (m.t === 'state') {
     const before = S; S = m; stateAt = performance.now();
+    if (before?.players && !animating && before.players[m.you]?.cash < 0 && m.players?.[m.you].cash >= 0 && !m.players[m.you].out) { showToast(t('debtDone')); play.gain(); }
     if (m.players) { ensureTable(); if (!animating) applyTable(); }
     else { ready3d = false; feed = []; }
     if (before?.phase !== m.phase) phaseChanged(before);
@@ -182,7 +183,9 @@ async function playRound(m) {
   m.report.forEach((r, i) => r?.steps.forEach((s) => { if (s.t === 'jail') log(t('n_jail', { p: who(i) }), i); if (s.t === 'free') log(t('n_free', { p: who(i) }), i); }));
   deltas = m.report.map((r) => r?.net ?? 0);
   const mine = deltas[S.you]; if (mine > 0) play.gain(); else if (mine < 0) play.loss();
-  animating = false; myCard = null; applyTable(); phaseView(); render();
+  animating = false; myCard = null; applyTable(); phaseView();
+  if (inDebt()) play.alarm();
+  render();
 }
 async function walk(r, i, id) {
   let pos = null;
@@ -220,13 +223,13 @@ function timing() {
   const since = performance.now() - stateAt;
   if (S.phase === 'ready') return S.vote ? { left: Math.max(0, S.vote.left - since), total: RULES.voteMs } : null;
   const base = { buy: RULES.buyMs, auction: RULES.auctionMs, actions: RULES.actionsMs }[S.phase];
-  return base ? { left: myLeft(), total: base * (S.players[S.you].bonus ? RULES.doubleBonus : 1) } : null;
+  return base ? { left: myLeft(), total: S.span ?? base } : null;
 }
 
 // ---- panels -------------------------------------------------------------------
 let panel = null; let bidDraft = null; let draft = { to: null, give: [], get: [], cash: 0 };
 function phaseChanged(before) {
-  bidDraft = null;
+  bidDraft = null; if (S.phase === 'actions') debtShut = 0;
   if (S.phase === 'over' && before?.phase !== 'over') { setTimeout(() => play.win(), 200); panel = null; }
   if (S.phase === 'lobby') { panel = null; if (before && before.phase !== 'lobby') demoTable(); }
   if (S.phase !== 'actions') { draft.counter = null; if (panel?.k === 'trade') panel = null; if (panel?.k === 'deeds' && S.phase !== 'buy') panel = null; }
@@ -281,10 +284,32 @@ function propButtons(s) {
 }
 const closeB = () => h('button', { class: 'x', 'aria-label': t('close'), onclick: () => { panel = null; table?.highlight(null); render(); } }, '×');
 
+const inDebt = () => !animating && alive(S.you) && me().cash < 0;
+let debtShut = 0; // round in which the player closed the debt panel
+const propRow = (s) => h('div', { class: 'prop', k: s, style: { '--g': groupColor(s) } }, h('b', {}, nameOf(s), h('div', { class: 'dim' }, S.mort[s] ? t('mortgaged') : S.houses[s] === 5 ? t('tower') : S.houses[s] === 1 ? t('house1') : S.houses[s] ? t('houses', { n: S.houses[s] }) : fmt(BOARD[s].price))), propButtons(s));
 function deedsPanel() {
   const l = props(S.you).sort((a, b) => ownsSet(S.you, b) - ownsSet(S.you, a) || a - b);
   return h('div', { class: 'panel tall' }, h('div', { class: 'head' }, h('h2', {}, t('deeds')), closeB()),
-    l.length ? l.map((s) => h('div', { class: 'prop', k: s, style: { '--g': groupColor(s) } }, h('b', {}, nameOf(s), h('div', { class: 'dim' }, S.mort[s] ? t('mortgaged') : S.houses[s] === 5 ? t('tower') : S.houses[s] === 1 ? t('house1') : S.houses[s] ? t('houses', { n: S.houses[s] }) : fmt(BOARD[s].price))), propButtons(s))) : h('p', { class: 'dim' }, t('noDeeds')));
+    l.length ? l.map(propRow) : h('p', { class: 'dim' }, t('noDeeds')), offerStrip());
+}
+// Below zero: what is owed, and only what can bring money in, cheapest loss first.
+function debtPanel() {
+  const rank = (s) => (S.houses[s] ? 1 : ownsSet(S.you, s) && BOARD[s].type === 'street' ? 2 : 0);
+  const l = props(S.you).filter((s) => !S.mort[s]).sort((a, b) => rank(a) - rank(b) || BOARD[a].price - BOARD[b].price);
+  const enough = S.liquid >= 0;
+  return h('div', { class: 'panel tall debt', k: 'debt' }, h('div', { class: 'head' }, h('div', {}, h('h2', {}, t('debtTitle')), h('div', { class: 'owe' }, fmt(-me().cash))), h('div', { class: 'fix' }, enough ? h('button', { class: 'go', onclick: () => op('raise') }, t('debtAuto')) : null, canStart() && !me().jail ? h('button', { class: enough ? null : 'go', onclick: () => open('trade') }, t('trade')) : null),
+    h('button', { class: 'x', 'aria-label': t('close'), onclick: () => { debtShut = S.round; panel = null; render(); } }, '×')),
+    h('p', { class: enough ? 'hint' : 'alert' }, t(enough ? 'debtHow' : 'debtBroke')),
+    l.map(propRow), offerStrip());
+}
+// An offer shown inside another panel. It sits at the bottom, so nothing moves under the finger.
+function offerStrip() {
+  const list = S.phase === 'actions' ? inbox() : []; const x = list[0]; if (!x) return null;
+  const chips = (l, cash) => [cash > 0 ? h('span', { class: 'chip-m' }, fmt(cash)) : null, l.map((s) => h('span', { class: 'chip-p', k: s, style: { '--g': groupColor(s) } }, nameOf(s))), !l.length && cash <= 0 ? h('span', { class: 'dim' }, t('nothing')) : null];
+  const answer = (yes) => send({ t: 'answer', id: x.id, yes });
+  return h('div', { class: 'strip', k: 'strip-' + x.id }, h('div', { class: 'head' }, h('b', {}, t(x.n ? 'offerBack' : 'offer', { p: who(x.from) }), list.length > 1 ? ` (+${list.length - 1})` : ''), pie('tiny offer')),
+    h('div', { class: 'lines' }, h('div', { class: 'line' }, h('i', {}, t('give')), chips(x.get, -x.cash)), h('div', { class: 'line' }, h('i', {}, t('get')), chips(x.give, x.cash))),
+    h('div', { class: 'row' }, h('button', { onclick: () => answer(false) }, t('refuse')), x.n < RULES.maxCounters ? h('button', { onclick: () => counterOffer(x) }, t('counter')) : null, h('button', { class: 'go', disabled: x.cash < 0 && me().cash < -x.cash, onclick: () => answer(true) }, t('accept'))));
 }
 function spacePanel(s) {
   if (!isProp(s)) return h('div', { class: 'panel' }, h('div', { class: 'head' }, h('h2', {}, nameOf(s)), closeB()));
@@ -314,6 +339,8 @@ function auctionPanel(a) {
       h('div', { class: 'row' }, h('button', { onclick: () => send({ t: 'bid', amount: 0 }) }, t('giveUp')), h('button', { class: 'go', onclick: () => send({ t: 'bid', amount: bidDraft }) }, t('bid', { m: fmt(bidDraft) })))]);
 }
 function tradePanel() {
+  // At the bottom, so an offer that comes in never moves the list under a finger.
+  const waiting = inbox().filter((x) => x.id !== draft.counter).slice(0, 1).map((x) => h('button', { k: 'peek', class: 'peek', style: { '--c': color(x.from) }, onclick: () => { panel = null; draft.counter = null; render(); } }, t(x.n ? 'offerBack' : 'offer', { p: who(x.from) })));
   const partners = [0, 1, 2, 3].filter((i) => i !== S.you && (!draft.counter || i === draft.to) && alive(i) && !S.players[i].jail && !S.seats[i].auto);
   if (!partners.includes(draft.to)) { draft.to = null; draft.get = []; }
   draft.give = draft.give.filter((s) => S.owner[s] === S.you && !setBuilt(s)); draft.get = draft.get.filter((s) => S.owner[s] === draft.to && !setBuilt(s));
@@ -322,11 +349,10 @@ function tradePanel() {
   const max = Math.max(0, me().cash); const min = draft.to == null ? 0 : -Math.max(0, S.players[draft.to].cash);
   const step = (d) => { draft.cash = Math.max(min, Math.min(max, draft.cash + d)); render(); };
   return h('div', { class: 'panel tall' }, h('div', { class: 'head' }, h('h2', {}, draft.counter ? t('counterTo', { p: who(draft.to ?? 0) }) : t('trade')), draft.counter ? pie('mid-size offer') : null, closeB()),
-    inbox().filter((x) => x.id !== draft.counter).slice(0, 1).map((x) => h('button', { k: 'peek', class: 'peek', style: { '--c': color(x.from) }, onclick: () => { panel = null; draft.counter = null; render(); } }, t(x.n ? 'offerBack' : 'offer', { p: who(x.from) }))),
     draft.counter ? null : partners.length ? h('div', { class: 'seg' }, partners.map((i) => h('button', { class: draft.to === i ? 'on' : null, onclick: () => { if (draft.to !== i) { draft.to = i; draft.get = []; draft.cash = 0; } render(); } }, who(i)))) : h('p', {}, t('nobody')),
-    draft.to == null ? (partners.length ? h('p', { class: 'dim' }, t('tradeHint')) : null) : [
+    draft.to == null ? [partners.length ? h('p', { class: 'dim' }, t('tradeHint')) : null, waiting] : [
       h('div', { class: 'cols' }, col(t('give'), S.you, draft.give), col(t('get'), draft.to, draft.get)),
-      h('div', { class: 'foot' }, h('div', { class: 'step' }, [-100, -10].map((d) => h('button', { onclick: () => step(d) }, '−' + fmt(-d))), h('b', {}, draft.cash ? h('small', {}, draft.cash > 0 ? t('give') : t('get')) : h('small', {}, t('money')), fmt(Math.abs(draft.cash))), [10, 100].map((d) => h('button', { onclick: () => step(d) }, '+' + fmt(d)))),
+      h('div', { class: 'foot' }, waiting, h('div', { class: 'step' }, [-100, -10].map((d) => h('button', { onclick: () => step(d) }, '−' + fmt(-d))), h('b', {}, draft.cash ? h('small', {}, draft.cash > 0 ? t('give') : t('get')) : h('small', {}, t('money')), fmt(Math.abs(draft.cash))), [10, 100].map((d) => h('button', { onclick: () => step(d) }, '+' + fmt(d)))),
       h('button', { class: 'go', disabled: !(draft.give.length + draft.get.length), onclick: () => { send({ ...draft, t: draft.counter ? 'counter' : 'trade', id: draft.counter }); panel = null; draft = { to: null, give: [], get: [], cash: 0 }; render(); } }, t('propose')))]);
 }
 // One side of a deal: a coloured deed per property, then the money on its own line.
@@ -348,17 +374,17 @@ function dealSide(title, list, cash, giver, taker, x) {
 }
 // Replies to my own offers come first, then the ones about to run out.
 const inbox = () => (S.trades ?? []).filter((x) => x.to === S.you).sort((a, b) => (b.n > 0) - (a.n > 0) || a.left - b.left);
+function counterOffer(x) { draft = { to: x.from, give: [...x.get], get: [...x.give], cash: -x.cash, counter: x.id }; panel = { k: 'trade' }; send({ t: 'hold', id: x.id }); render(); }
 function offerPanel(x, more = 0) {
   const mine = x.from === S.you; const them = mine ? x.to : x.from;
   const give = mine ? x.give : x.get; const get = mine ? x.get : x.give; const pay = mine ? x.cash : -x.cash;
   const poor = !mine && pay > 0 && me().cash < pay;
-  const counter = () => { draft = { to: them, give: [...give], get: [...get], cash: pay, counter: x.id }; panel = { k: 'trade' }; send({ t: 'hold', id: x.id }); render(); };
   const title = mine ? t(x.held ? 'holding' : 'sent', { p: who(them) }) : t(x.n ? 'offerBack' : 'offer', { p: who(them) });
   return h('div', { class: 'panel tall deal', k: 'offer-' + x.id }, h('div', { class: 'head' }, h('h2', {}, title, more ? h('div', { class: 'small dim' }, t('moreOffers', { n: more })) : null), pie('mid-size offer')),
     h('div', { class: 'cols' }, dealSide(t('give'), give, pay, S.you, them, x), dealSide(t('get'), get, -pay, them, S.you, x)),
     h('div', { class: 'foot plain' }, mine ? h('button', { onclick: () => send({ t: 'answer', id: x.id, yes: false }) }, t('cancel')) : [
       h('button', { onclick: () => send({ t: 'answer', id: x.id, yes: false }) }, t('refuse')),
-      x.n < RULES.maxCounters ? h('button', { onclick: counter }, t('counter')) : null,
+      x.n < RULES.maxCounters ? h('button', { onclick: () => counterOffer(x) }, t('counter')) : null,
       h('button', { class: 'go', disabled: poor, onclick: () => send({ t: 'answer', id: x.id, yes: true }) }, t('accept'))]));
 }
 const sayPanel = () => h('div', { class: 'panel tall' }, h('div', { class: 'head' }, h('h2', {}, t('say')), closeB()), h('div', { class: 'cols' }, ['nice', 'thanks', 'more', 'nodeal', 'hurry', 'ouch', 'wc', 'gg'].map((q) => h('button', { onclick: () => { send({ t: 'say', phrase: q }); panel = null; render(); } }, t('q_' + q)))),
@@ -372,6 +398,9 @@ function mainPanel() {
   if (panel?.k === 'trade' && draft.counter && S.phase === 'actions') return tradePanel();
   const offers = inbox();
   if (panel?.k === 'trade' && canStart()) return tradePanel();
+  const settling = inDebt() && ['buy', 'auction', 'actions'].includes(S.phase) && !(S.phase === 'buy' && S.buy.deciders.includes(S.you) && S.buy.my === null) && !(S.phase === 'auction' && S.auctions.some((a) => a.who.includes(S.you)));
+  if (settling && (panel?.k === 'deeds' || (!panel && debtShut !== S.round))) return debtPanel();
+  if (panel?.k === 'deeds' && S.phase === 'actions') return deedsPanel();
   if (offers.length) return offerPanel(offers[0], offers.length - 1);
   if (S.phase === 'buy' && S.buy.deciders.includes(S.you) && S.buy.my === null && panel?.k !== 'deeds') return buyPanel();
   const auc = S.phase === 'auction' && S.auctions.find((a) => a.who.includes(S.you)); if (auc) return auctionPanel(auc);
@@ -396,7 +425,7 @@ const helpRow = () => h('div', { class: 'helprow' }, h('button', { type: 'button
 // Three tips in a player's first game, each shown until its phase is over.
 let tipsSeen = (store.get('tips') ?? '').split(',').filter(Boolean); let tipNow = null;
 function tip() {
-  if (animating || !canDecide()) return null;
+  if (animating || !canDecide() || inDebt()) return null;
   const want = S.phase === 'buy' && S.buy.deciders.includes(S.you) && S.buy.my === null ? 'buy' : S.phase === 'actions' && !me().jail ? (tipsSeen.includes('actions') ? 'look' : 'actions') : null;
   if (tipNow && (want !== tipNow.k || S.round !== tipNow.round)) { tipsSeen.push(tipNow.k); store.set('tips', tipsSeen.join()); tipNow = null; }
   if (!tipNow && want && !tipsSeen.includes(want)) tipNow = { k: want, round: S.round };
@@ -452,7 +481,7 @@ function game() {
     h('div', { class: 'phase' }, timing() ? pie('big') : null, h('div', {}, h('b', {}, t('ph_' + (animating ? 'roll' : S.phase))), h('span', {}, `${S.round}/${S.opts.rounds || '∞'}`))),
     h('div', { class: 'chips' }, S.players.map((q, i) => { const s = S.seats[i]; const d = deltas?.[i]; const jail = q.jail && !animating;
       const tag = q.out ? t('bust') : s.auto ? t('auto') : jail ? `${t('jailShort')} ${q.jail}` : ready_(i) ? '✓' : '';
-      return h('div', { class: 'chip' + (q.out ? ' out' : ''), style: { '--c': color(i) } }, h('div', { class: 'n' }, h('b', {}, who(i)), tag ? h('em', {}, tag) : null), h('div', { class: 'm' }, fmt(shown?.[i] ?? q.cash), d && !animating ? h('span', { class: 'd ' + (d > 0 ? 'up' : 'down') }, (d > 0 ? '+' : '−') + fmt(Math.abs(d))) : null), bubbles[i] ? h('div', { class: 'bubble' }, bubbles[i]) : null); })),
+      return h('div', { class: 'chip' + (q.out ? ' out' : ''), style: { '--c': color(i) } }, h('div', { class: 'n' }, h('b', {}, who(i)), tag ? h('em', {}, tag) : null), h('div', { class: 'm' + (!animating && q.cash < 0 ? ' down' : '') }, fmt(shown?.[i] ?? q.cash), d && !animating ? h('span', { class: 'd ' + (d > 0 ? 'up' : 'down') }, (d > 0 ? '+' : '−') + fmt(Math.abs(d))) : null), bubbles[i] ? h('div', { class: 'bubble' }, bubbles[i]) : null); })),
     h('div', { class: 'icons' },
       h('button', { 'aria-label': t('how'), onclick: openGuide }, svg('help')),
       h('button', { 'aria-label': 'Camera', onclick: () => { if (table) table.setView(table.view === 'top' ? 'table' : 'top'); } }, svg('eye')),
@@ -465,11 +494,11 @@ function game() {
   if (canDecide() && !animating && S.phase !== 'over') {
     if (act && !late && p.jail) { if (p.pass) b.push(h('button', { class: 'go', onclick: () => op('usePass') }, t('usePass'))); b.push(h('button', { disabled: p.cash < p.jail * RULES.jailFee, onclick: () => op('payJail') }, t('payJail', { m: fmt(p.jail * RULES.jailFee) }))); }
     if (act || S.phase === 'ready') b.push(h('button', { onclick: () => open('say') }, t('say')));
-    if (act && !late) { b.push(h('button', { onclick: () => open('deeds') }, t('deeds'))); if (!p.jail) b.push(h('button', { onclick: () => open('trade') }, t('trade'))); }
+    if (act && !late) { b.push(h('button', { class: inDebt() ? 'bad' : null, onclick: () => { debtShut = 0; if (inDebt() && !panel) panel = { k: 'x' }; open('deeds'); } }, t('deeds'))); if (!p.jail) b.push(h('button', { onclick: () => open('trade') }, t('trade'))); }
     if (act || (S.phase === 'ready' && !ready)) b.push(h('button', { class: ready ? null : 'go', id: 'ready', onclick: () => { unlock(); panel = null; send({ t: 'ready', on: !ready }); } }, ready ? t('notReady') : t('ready')));
   }
   const mp = mainPanel();
-  out.push(h('div', { class: 'bar', k: 'bar' }, h('div', { class: 'cash' }, fmt(shown?.[S.you] ?? p.cash), h('small', {}, line)), h('div', { class: 'acts' }, mp && mp.classList.contains('tall') ? null : b)));
+  out.push(h('div', { class: 'bar', k: 'bar' }, h('div', { class: 'cash' + (inDebt() ? ' owed' : '') }, fmt(shown?.[S.you] ?? p.cash), h('small', {}, line)), h('div', { class: 'acts' }, mp && mp.classList.contains('tall') ? null : b)));
   const tp = S.trades?.some((x) => x.to === S.you) ? null : tip(); if (tp) out.push(tp);
   if (mp) { mp._k ??= 'panel-' + (S.phase === 'buy' || S.phase === 'auction' ? S.phase : panel?.k ?? 'info') + (panel?.s ?? ''); out.push(mp); }
   if (myCard) { const c = h('div', { class: 'mid', k: 'card' }); c._keep = myCard; if (!myCard.isConnected) c.append(myCard); out.push(c); }

@@ -81,14 +81,19 @@ export class Room {
   }
 
   startBuy() {
-    const who = this.g.alive().filter((p) => this.g.canBuy(p.i) && !this.seats[p.i].auto).map((p) => p.i);
+    const who = this.g.alive().filter((p) => this.g.canBuy(p.i) && !this.seats[p.i].auto
+      && (p.cash >= 0 || this.g.liquidValue(p.i) >= BOARD[p.pos].price)).map((p) => p.i);
     this.deciders = who;
     if (!who.length) return this.startActions();
     const long = who.some((i) => this.g.players[i].bonus && !this.seats[i].ai);
     this.setPhase('buy', this.rules.buyMs * (long ? this.rules.doubleBonus : 1));
     for (const i of who) if (this.seats[i].ai) this.later(800 + this.rng() * 2500, () => this.decide(i, ai.wantsToBuy(this.g, i, this.seats[i].ai)));
   }
-  personalDeadline(i, ms) { return this.began + ms * (this.g.players[i].bonus ? this.rules.doubleBonus : 1); }
+  // Rolling a double gives half as much time again; starting deals in debt gives a fixed extra.
+  personalTime(i, ms) {
+    return ms * (this.g.players[i].bonus ? this.rules.doubleBonus : 1) + (this.phase === 'actions' && this.owing?.includes(i) ? this.rules.debtMs : 0);
+  }
+  personalDeadline(i, ms) { return this.began + this.personalTime(i, ms); }
 
   decide(i, yes) {
     if (this.phase !== 'buy' || !this.deciders.includes(i) || i in this.wants || !this.canAct(i)) return;
@@ -134,8 +139,9 @@ export class Room {
   }
 
   startActions() {
-    const long = this.g.alive().some((p) => p.bonus && !this.seats[p.i].ai && !this.seats[p.i].auto);
-    this.setPhase('actions', this.rules.actionsMs * (long ? this.rules.doubleBonus : 1));
+    this.owing = this.g.alive().filter((p) => p.cash < 0).map((p) => p.i);
+    this.setPhase('actions', this.rules.actionsMs);
+    this.deadline = this.began + Math.max(this.rules.actionsMs, ...this.active().map((i) => this.personalTime(i, this.rules.actionsMs)));
     for (const p of this.g.alive()) {
       if (!this.seats[p.i].ai) continue;
       this.later(1200 + this.rng() * 5000, () => this.aiTurn(p.i));
@@ -209,8 +215,14 @@ export class Room {
   manage(i, op, s) {
     const free = this.phase === 'buy' || this.phase === 'auction' || this.mayStart(i);
     if (!this.g || !free || !this.canAct(i)) return;
-    const raise = ['mortgage', 'sell'].includes(op);
+    const raise = ['mortgage', 'sell', 'raise'].includes(op);
     if (!raise && this.phase !== 'actions') return;
+    if (op === 'raise') { // sell just enough to get out of debt
+      if (this.g.players[i].cash >= 0) return;
+      for (const d of this.g.liquidate(i)) this.note(d.k, { i, s: d.s });
+      this.trades = this.trades.filter((x) => !this.g.tradeError(x));
+      this.dirty = true; return;
+    }
     if (!['mortgage', 'unmortgage', 'build', 'sell', 'payJail', 'usePass'].includes(op)) return;
     if (s !== undefined && !(Number.isInteger(s) && s >= 0 && s < 40)) return;
     if (this.g[op](i, s)) {
@@ -273,12 +285,12 @@ export class Room {
       const n = this.trades.length;
       this.trades = this.trades.filter((x) => x.until > t);
       if (n !== this.trades.length) this.dirty = true;
-      const base = this.began + this.rules.actionsMs;
-      const working = this.active().filter((i) => !this.seats[i].ready && (t < base || this.g.players[i].bonus));
+      const busy = (i) => !this.seats[i].ready && t < this.personalDeadline(i, this.rules.actionsMs);
+      const working = this.active().filter(busy);
       // Humans are done early: let the computers have their turn at once instead of being skipped.
       if (!working.length && !due) for (const p of this.g.alive()) if (this.seats[p.i].ai && !this.seats[p.i].ready) this.aiTurn(p.i);
       // A deal already on the table may finish after time is up; nothing new can start.
-      const pending = this.active().some((i) => !this.seats[i].ready && (t < base || this.g.players[i].bonus));
+      const pending = this.active().some(busy);
       if ((due || !pending) && !this.trades.length) {
         for (const p of this.g.alive()) if (this.seats[p.i].ai && !this.seats[p.i].ready) this.aiManage(p.i);
         this.endActions();
@@ -320,6 +332,8 @@ export class Room {
     if (['buy', 'auction', 'actions'].includes(this.phase)) {
       const ms = { buy: this.rules.buyMs, auction: this.rules.auctionMs, actions: this.rules.actionsMs }[this.phase];
       v.mine = Math.max(0, this.personalDeadline(i, ms) - t);
+      v.span = this.personalTime(i, ms);
+      v.liquid = g.players[i].out ? 0 : g.liquidValue(i);
     }
     if (this.phase === 'buy') v.buy = { deciders: this.deciders, done: Object.keys(this.wants).map(Number), my: this.wants[i] ?? null };
     if (this.phase === 'auction') v.auctions = this.auctions.map((a) => ({ s: a.s, who: a.who, done: Object.keys(a.bids).map(Number), my: a.bids[i] ?? null }));

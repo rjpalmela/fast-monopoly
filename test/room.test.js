@@ -121,3 +121,15 @@ test('no round limit: goes on past 100 rounds, ends when everybody agrees', () =
   r.handle(1, { t: 'finish', on: true }); until('over');
   assert.equal(r.result.why, 'agreed'); assert.equal(r.result.ranking.length, 4);
 });
+
+test('in debt: ten more seconds, only for the one who owes; sorted out on request', () => {
+  const { r, box, run } = deal();
+  r.g.players[0].cash = -40; r.startActions(); r.jobs = []; r.flush(); r.dirty = true; r.flush();
+  const v = box[0].filter((m) => m.t === 'state').at(-1);
+  assert.equal(v.span, 40000); assert.equal(box[1].filter((m) => m.t === 'state').at(-1).span, 30000);
+  run(31000); assert.equal(r.phase, 'actions');
+  r.handle(1, { t: 'op', op: 'mortgage', s: 3 }); assert.equal(r.g.mort[3], false);
+  r.g.owner[39] = 0; r.handle(0, { t: 'op', op: 'raise' });
+  assert.ok(r.g.players[0].cash >= 0); assert.equal(r.g.mort[1] && r.g.mort[39], true);
+  run(10000); assert.equal(r.phase, 'ready');
+});
