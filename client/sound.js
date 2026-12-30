@@ -1,9 +1,21 @@
 // Tiny synthesised sounds; no files to load.
-let ctx = null; let on = true;
-try { on = localStorage.getItem('sound') !== 'off'; } catch { /* private mode */ }
-export const soundOn = () => on;
-export function toggleSound() { on = !on; try { localStorage.setItem('sound', on ? 'on' : 'off'); } catch { /* ignore */ } return on; }
-export function unlock() { try { ctx ??= new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === 'suspended') ctx.resume(); } catch { /* no audio */ } }
+import { Music } from './music.js';
+let ctx = null; let music = null;
+// 'on': music and sounds, 'fx': sounds only, 'off': silence.
+const MODES = ['on', 'fx', 'off']; let mode = 'on'; let on = true;
+try { const m = localStorage.getItem('sound'); if (MODES.includes(m)) mode = m; } catch { /* private mode */ }
+on = mode !== 'off';
+export const soundMode = () => mode;
+export function nextSound() { mode = MODES[(MODES.indexOf(mode) + 1) % 3]; on = mode !== 'off'; try { localStorage.setItem('sound', mode); } catch { /* ignore */ } tune(); return mode; }
+// Browsers allow sound only after a touch; call this from one.
+export function unlock() { try { ctx ??= new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === 'suspended') ctx.resume().then(tune, () => {}); tune(); } catch { /* no audio */ } }
+// Music plays while the page is in view, never from a pocket.
+function tune() {
+  if (!ctx) return;
+  if (mode === 'on' && !document.hidden) { if (ctx.state === 'running') (music ??= new Music(ctx, ctx.destination)).start(); } else music?.stop();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && ctx?.state !== 'running') ctx?.resume().then(tune, () => {}); tune(); });
+addEventListener('pointerup', unlock); addEventListener('keydown', unlock);
 function noise(dur, freq, vol, q = 1.2) {
   if (!on || !ctx || ctx.state !== 'running') return;
   const n = ctx.sampleRate * dur; const b = ctx.createBuffer(1, n, ctx.sampleRate); const d = b.getChannelData(0);

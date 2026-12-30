@@ -5,7 +5,7 @@ import { translator, LANGS, LANG_NAMES } from './i18n.js';
 import { GUIDE } from './guide.js';
 import { Table } from './scene.js';
 import { GROUP_COLORS, PLAYER_COLORS, ICONS, drawCard } from './textures.js';
-import { play, unlock, toggleSound, soundOn } from './sound.js';
+import { play, unlock, nextSound, soundMode } from './sound.js';
 
 const TITLE = 'Blockrush'; // provisional: one place to rename
 const AI_NAMES = { bold: 'Rocco', careful: 'Ada', dealer: 'Milo' };
@@ -491,7 +491,7 @@ function game() {
     h('div', { class: 'icons' },
       h('button', { 'aria-label': t('how'), onclick: openGuide }, svg('help')),
       h('button', { 'aria-label': 'Camera', onclick: () => { if (table) table.setView(table.view === 'top' ? 'table' : 'top'); } }, svg('eye')),
-      h('button', { 'aria-label': 'Sound', onclick: () => { toggleSound(); unlock(); render(); } }, svg(soundOn() ? 'sound' : 'mute')),
+      h('button', { 'aria-label': t('snd_' + soundMode()), k: 'sound', onclick: () => { showToast(t('snd_' + nextSound())); } }, svg({ on: 'note', fx: 'sound', off: 'mute' }[soundMode()])),
       document.fullscreenEnabled ? h('button', { 'aria-label': 'Full screen', onclick: () => goFull() }, svg('full')) : null)));
   out.push(h('div', { class: 'feed', k: 'feed' }, feed.map((f) => h('p', { k: f.at + f.text, style: { '--c': f.i >= 0 ? color(f.i) : '#888' } }, f.text))));
   const late = act && canDecide() && myLeft() <= 0;
