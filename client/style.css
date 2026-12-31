@@ -118,6 +118,9 @@ button:disabled{opacity:.4;cursor:default}button.on{background:var(--paper);colo
 }
 .panel .side{display:grid;gap:10px;align-content:start}
 @media (max-width:760px){.chip .n em{display:none}.chip{flex-basis:100px}.icons button{width:44px}}
+/* classic mode */
+.chip.turn{outline:2px solid var(--go);outline-offset:1px}.mode{display:grid;gap:6px}
+.topbid{border-left:10px solid var(--c);background:rgba(255,255,255,.07);border-radius:8px;padding:8px 12px;display:flex;align-items:baseline;gap:12px}.topbid b{font:700 34px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
 /* mortgaged deeds: striped colour, faded name, amber label */
 .mort.mort{--w:10px;border-left-color:transparent;background-image:repeating-linear-gradient(-45deg,var(--g) 0 4px,#0b1721 4px 8px);background-origin:border-box;background-clip:border-box;background-size:var(--w) 100%;background-repeat:no-repeat}
 .prop.mort{background-color:rgba(255,255,255,.02)}.pick.mort:not(.on){background-color:rgba(255,255,255,.03)}.prop.mort>b,.pick.mort:not(.on){color:#c3d0d6}

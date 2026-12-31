@@ -46,8 +46,9 @@ export class Engine {
   // Everyone rolls, moves and settles at once. Ownership cannot change during
   // this step, so rents follow the owners at the start of the round. Cash may
   // go below zero: only the balance at the end of the round counts.
-  rollAll() {
-    this.round++;
+  // In classic mode only one player rolls, and the room counts the rounds.
+  rollAll(only = null) {
+    if (only === null) this.round++;
     const delta = this.players.map(() => 0);
     // Who is in jail is also frozen, so the order of seats never matters.
     const jailedAtStart = this.players.map((p) => p.jail);
@@ -55,16 +56,16 @@ export class Engine {
     const pending = [];
     for (const p of this.players) {
       p.bonus = false;
-      if (p.out) { report.push(null); continue; }
+      if (p.out || (only !== null && p.i !== only)) { report.push(null); continue; }
       const dice = [this.die(), this.die()];
       const dbl = dice[0] === dice[1];
       const rep = { dice, double: dbl, steps: [], ledger: [] };
       report.push(rep);
-      const money = (k, amt, extra = {}) => { delta[p.i] += amt; rep.ledger.push({ k, amt, ...extra }); };
+      const money = (k, amt, extra = {}) => { delta[p.i] += amt; rep.ledger.push({ k, amt, ...extra }); if (amt < 0) p.creditor = extra.to ?? -1; };
       if (jailedAtStart[p.i]) {
         if (dbl) { p.jail = 0; rep.steps.push({ t: 'free', how: 'double' }); }
         else if (--p.jail > 0) { rep.steps.push({ t: 'stay', left: p.jail }); continue; }
-        else rep.steps.push({ t: 'free', how: 'served' });
+        else { rep.steps.push({ t: 'free', how: 'served' }); if (this.rules.classic) money('tax', -this.rules.jailFee, { s: JAIL_POS }); }
         p.doubles = 0;
       } else if (dbl) {
         p.doubles++;
@@ -78,9 +79,11 @@ export class Engine {
     this.players.forEach((p, i) => {
       if (p.out) return;
       p.cash += delta[i];
+      if (!report[i]) return;
       report[i].net = delta[i];
       report[i].pos = p.pos;
     });
+    this.net = delta;
     return report;
   }
 
@@ -135,6 +138,7 @@ export class Engine {
 
   // Income caused by another player; the reports are merged by the caller's client.
   credit(i, amt, entry, delta) {
+    if (amt < 0) this.players[i].creditor = entry.from;
     delta[i] += amt;
     (this.side ??= []).push({ i, amt, ...entry });
   }
@@ -163,9 +167,14 @@ export class Engine {
   }
   canBuild(i, s) {
     const sp = BOARD[s]; const p = this.players[i];
-    if (sp.type !== 'street' || p.jail || p.out || !this.ownsSet(i, s) || this.houses[s] >= 5 || p.cash < sp.houseCost) return false;
+    if (sp.type !== 'street' || (p.jail && !this.rules.classic) || p.out || !this.ownsSet(i, s) || this.houses[s] >= 5 || p.cash < sp.houseCost) return false;
     const set = GROUPS[sp.group];
+    if (this.rules.classic && !(this.houses[s] === 4 ? this.bank().towers > 0 : this.bank().houses > 0)) return false;
     return !set.some((x) => this.mort[x]) && this.houses[s] === Math.min(...set.map((x) => this.houses[x]));
+  }
+  // The classic bank runs out of houses and towers; the fast game has no limit.
+  bank() {
+    return { houses: this.rules.bankHouses - this.houses.reduce((a, n) => a + (n < 5 ? n : 0), 0), towers: this.rules.bankTowers - this.houses.filter((n) => n === 5).length };
   }
   build(i, s) {
     if (!this.canBuild(i, s)) return false;
@@ -179,7 +188,7 @@ export class Engine {
     this.houses[s]--; this.players[i].cash += BOARD[s].houseCost / 2; return true;
   }
 
-  jailCost(i) { return this.players[i].jail * this.rules.jailFee; }
+  jailCost(i) { return this.rules.classic ? (this.players[i].jail ? this.rules.jailFee : 0) : this.players[i].jail * this.rules.jailFee; }
   payJail(i) {
     const p = this.players[i]; const c = this.jailCost(i);
     if (!p.jail || p.cash < c) return false;
@@ -195,7 +204,7 @@ export class Engine {
   tradeError(t) {
     const a = this.players[t.from]; const b = this.players[t.to];
     if (!a || !b || a === b || a.out || b.out) return 'player';
-    if (a.jail || b.jail) return 'jail';
+    if ((a.jail || b.jail) && !this.rules.classic) return 'jail';
     if (!t.give.length && !t.get.length) return 'empty';
     if (new Set([...t.give, ...t.get]).size !== t.give.length + t.get.length) return 'dup';
     if (t.give.some((s) => this.owner[s] !== t.from || this.setHasHouses(s))) return 'give';
@@ -242,7 +251,14 @@ export class Engine {
       const sold = this.liquidate(p.i);
       const bust = p.cash < 0;
       if (bust) {
-        p.out = this.round || 1; p.cash = 0; p.jail = 0; p.pass = 0;
+        const heir = this.rules.classic ? this.players[p.creditor] : null;
+        if (heir && !heir.out && heir !== p) {
+          // Classic: the creditor gets what there was, not what was owed, and takes the deeds.
+          heir.cash = Math.max(0, heir.cash + p.cash);
+          for (const s of this.propsOf(p.i)) this.owner[s] = heir.i;
+        }
+        this.fallen = (this.fallen ?? 0) + 1;
+        p.out = this.rules.classic ? this.fallen : this.round || 1; p.cash = 0; p.jail = 0; p.pass = 0;
         for (const s of this.propsOf(p.i)) { this.owner[s] = -1; this.houses[s] = 0; this.mort[s] = false; }
       }
       out.push({ i: p.i, sold, bust });

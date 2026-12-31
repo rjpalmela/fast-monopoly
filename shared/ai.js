@@ -48,6 +48,12 @@ export function bid(g, i, persona, s) {
   return Math.max(price, Math.min(p.cash, Math.round(top / 10) * 10));
 }
 
+// Open auction: the most this player would pay. Unlike a sealed bid, it may be below the list price.
+export function limit(g, i, persona, s) {
+  const st = PERSONAS[persona];
+  return Math.min(g.players[i].cash - st.reserve / 3, gainOfOwning(g, i, st, s) * st.buy * (0.85 + g.rng() * 0.3));
+}
+
 // What a trade is worth to player i, in base units.
 export function tradeGain(g, i, persona, t) {
   const st = PERSONAS[persona] ?? PERSONAS.dealer;

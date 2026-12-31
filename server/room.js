@@ -11,7 +11,7 @@ export class Room {
     this.code = code; this.now = now; this.rng = rng;
     this.rules = { ...RULES, ...rules };
     this.phase = 'lobby';
-    this.opts = { rounds: 50, deal: 0 };
+    this.opts = { rounds: 50, deal: 0, mode: 'fast' };
     this.seats = []; // humans, then AIs once the game starts
     this.trades = []; this.tradeId = 0;
     this.jobs = [];
@@ -33,6 +33,7 @@ export class Room {
     this.seats.splice(i, 1); this.dirty = true;
   }
   // The first connected person runs the lobby, so it never gets stuck.
+  get classic() { return this.opts.mode === 'classic'; }
   get host() { return Math.max(0, this.seats.findIndex((s) => s.send)); }
   humans() { return this.seats.map((s, i) => i).filter((i) => !this.seats[i].ai && !this.g?.players[i].out); }
   active() { return this.humans().filter((i) => !this.seats[i].auto); }
@@ -53,8 +54,10 @@ export class Room {
       const kind = order.pop();
       this.seats.push({ name: '', country: null, ai: kind, send: null, auto: false, ready: false });
     }
-    this.g = new Engine(this.seats.map((s) => s.name), { rng: this.rng, rules: { ...this.rules, deal: this.opts.deal } });
-    this.roll();
+    this.g = new Engine(this.seats.map((s) => s.name), { rng: this.rng, rules: { ...this.rules, deal: this.opts.deal, ...(this.classic ? { classic: true, jailRounds: 3 } : {}) } });
+    if (!this.classic) return this.roll();
+    this.g.round = 1; this.first = Math.floor(this.rng() * 4);
+    this.startTurn(this.first);
   }
   rematch() {
     if (this.phase !== 'over') return;
@@ -68,15 +71,109 @@ export class Room {
     this.jobs = []; this.vote = null; this.dirty = true;
   }
 
+  // ---- classic mode: one player at a time ----------------------------------
+  startTurn(i) {
+    this.turn = i; this.wants = {}; this.sold = []; for (const s of this.seats) s.ready = false;
+    const s = this.seats[i];
+    // Someone playing alone against the computers is never hurried.
+    this.setPhase('turn', s.ai || s.auto ? 900 : this.active().length > 1 ? this.rules.turnMs : null);
+    if (s.ai) this.aiManage(i);
+  }
+  throwDice(i) { if (this.phase === 'turn' && i === this.turn && this.canAct(i)) this.roll(); }
+  startTurnBuy() {
+    const i = this.turn; const p = this.g.players[i];
+    if (!this.g.canBuy(i)) return this.startActions();
+    const price = BOARD[p.pos].price;
+    if (this.seats[i].auto || this.g.liquidValue(i) < price) return this.openAuction(p.pos);
+    this.deciders = [i]; this.short = p.cash < price ? [i] : [];
+    this.setPhase('buy', this.rules.turnBuyMs + (this.short.length ? this.rules.shortMs : 0));
+    if (this.seats[i].ai) this.later(700 + this.rng() * 900, () => this.decide(i, ai.wantsToBuy(this.g, i, this.seats[i].ai)));
+  }
+  // Refused deeds go to an open auction, the player who refused included.
+  openAuction(s) {
+    const who = this.g.alive().filter((p) => !this.seats[p.i].auto && p.cash >= this.rules.bidStep).map((p) => p.i);
+    if (!who.length) return this.startActions();
+    this.auctions = [{ s, who, out: [], top: 0, by: -1, busy: {}, max: {} }];
+    this.setPhase('auction', this.rules.openMs); this.nudge();
+  }
+  nudge() {
+    const a = this.auctions[0];
+    for (const i of a.who) {
+      if (!this.seats[i].ai || i === a.by || a.busy[i] || a.out.includes(i)) continue;
+      a.busy[i] = true;
+      this.later(800 + this.rng() * 1800, () => {
+        a.busy[i] = false; if (i === a.by) return;
+        const max = (a.max[i] ??= ai.limit(this.g, i, this.seats[i].ai, a.s)); const next = a.top + this.rules.bidStep;
+        if (max < next) return this.openBid(i, 0);
+        // Big steps while it is cheap, small ones near the limit.
+        this.openBid(i, Math.min(Math.floor(max / 10) * 10, a.top + Math.max(this.rules.bidStep, Math.floor((max - a.top) / 40) * 10)));
+      });
+    }
+  }
+  openBid(i, amount) {
+    const a = this.auctions[0]; amount = Math.round(Number(amount) / 5) * 5;
+    if (this.phase !== 'auction' || !a || !a.who.includes(i) || a.out.includes(i) || i === a.by || !this.canAct(i) || !Number.isFinite(amount)) return;
+    if (amount === 0) { a.out.push(i); this.dirty = true; return; }
+    if (amount < a.top + this.rules.bidStep || amount > this.g.players[i].cash) return;
+    a.top = amount; a.by = i; this.dirty = true;
+    this.deadline = Math.max(this.deadline, this.now() + this.rules.rebidMs); this.nudge();
+  }
+  endOpenAuction() {
+    const a = this.auctions[0]; this.auctions = [];
+    if (a.by >= 0) this.sale(a.by, a.s, a.top, true); else this.note('unsold', { s: a.s });
+    this.startActions();
+  }
+  endTurn() {
+    this.settleUp(); this.trades = [];
+    const p = this.g.players[this.turn];
+    const humansLeft = this.humans().length;
+    if (!humansLeft || this.g.alive().length < 2) return this.finishGame(!humansLeft ? 'humans' : 'last');
+    if (p.bonus && !p.out && !p.jail) return this.roll(); // a double: same player again
+    let i = this.turn; let lap = false;
+    do { i = (i + 1) % 4; if (i === this.first) lap = true; } while (this.g.players[i].out);
+    if (lap) {
+      if (this.agreed()) return this.finishGame('agreed');
+      if (this.opts.rounds > 0 && this.g.round >= this.opts.rounds) return this.finishGame('rounds');
+      this.g.round++;
+    }
+    this.startTurn(i);
+  }
+  tickClassic(t, due) {
+    const s = this.seats[this.turn];
+    if (this.phase === 'turn') {
+      // Nobody at the table: the game waits.
+      if (!this.connected()) { if (this.deadline !== null) this.deadline = t + this.rules.turnMs; return; }
+      // Left alone or joined again since the turn began.
+      if (this.deadline === null && (s.auto || this.active().length > 1)) { this.deadline = t + this.rules.turnMs; this.began = t; this.dirty = true; }
+      if (!due) return;
+      if (!s.ai && !s.auto && (s.idle = (s.idle ?? 0) + 1) > 1) { s.auto = true; this.note('auto', { i: this.turn }); }
+      this.roll();
+    } else if (this.phase === 'roll') { if (due) this.startTurnBuy(); }
+    else if (this.phase === 'buy') {
+      const i = this.turn; if (!due && !(i in this.wants) && !s.auto) return;
+      const pos = this.g.players[i].pos;
+      if (this.wants[i]) { this.sale(i, pos, BOARD[pos].price); this.startActions(); } else this.openAuction(pos);
+    } else if (this.phase === 'auction') {
+      const a = this.auctions[0];
+      if (due || a.who.every((i) => i === a.by || a.out.includes(i) || this.seats[i].auto)) this.endOpenAuction();
+    } else if (this.phase === 'actions') {
+      const n = this.trades.length;
+      this.trades = this.trades.filter((x) => x.until > t); if (n !== this.trades.length) this.dirty = true;
+      // Whoever owes money out of turn gets the time to raise it.
+      const owes = this.active().some((i) => i !== this.turn && this.g.players[i].cash < 0);
+      if ((due || ((s.ready || s.auto || this.g.players[this.turn].out) && !owes)) && !this.trades.length) this.endTurn();
+    }
+  }
+
   roll() {
     this.trades = []; this.wants = {}; this.auctions = []; this.sold = [];
     for (const s of this.seats) s.ready = false;
-    const report = this.g.rollAll();
+    const report = this.g.rollAll(this.classic ? this.turn : null);
     const side = this.g.takeSide();
     // Leave time for dice, pawns and cards to play out on the table.
     const ms = Math.max(...report.map((r) => (r ? r.steps.reduce((a, x) => a + (x.t === 'move' ? Math.min(12, Math.abs(x.n)) * 130 + 200 : x.t === 'card' ? 1700 : 500), 0) : 0)));
     this.setPhase('roll', 1900 + ms + 1300);
-    this.last = { round: this.g.round, report, side };
+    this.last = { round: this.g.round, report, side, ...(this.classic ? { turn: this.turn, net: this.g.net } : {}) };
     this.emit({ t: 'round', ...this.last });
   }
 
@@ -97,7 +194,7 @@ export class Room {
     return ms * (this.g.players[i].bonus ? this.rules.doubleBonus : 1) + (this.phase === 'actions' && this.owing?.includes(i) ? this.rules.debtMs : 0)
       + (this.phase === 'buy' && this.short?.includes(i) ? this.rules.shortMs : 0);
   }
-  personalDeadline(i, ms) { return this.began + this.personalTime(i, ms); }
+  personalDeadline(i, ms) { if (this.classic) return this.deadline ?? Infinity; return this.began + this.personalTime(i, ms); }
 
   decide(i, yes) {
     if (this.phase !== 'buy' || !this.deciders.includes(i) || i in this.wants || !this.canAct(i)) return;
@@ -144,6 +241,12 @@ export class Room {
 
   startActions() {
     this.owing = this.g.alive().filter((p) => p.cash < 0).map((p) => p.i);
+    if (this.classic) {
+      const i = this.turn; this.setPhase('actions', this.rules.turnActionsMs + (this.owing.length ? this.rules.debtMs : 0));
+      for (const k of this.owing) if (k !== i && this.seats[k].ai) this.aiManage(k);
+      if (this.seats[i].ai) this.later(700 + this.rng() * 900, () => this.aiTurn(i));
+      return;
+    }
     this.setPhase('actions', this.rules.actionsMs);
     this.deadline = this.began + Math.max(this.rules.actionsMs, ...this.active().map((i) => this.personalTime(i, this.rules.actionsMs)));
     for (const p of this.g.alive()) {
@@ -166,7 +269,7 @@ export class Room {
   // In the bonus time only players who rolled a double may start something new;
   // everyone else can still answer.
   mayStart(i) {
-    return this.phase === 'actions' && this.canAct(i) && this.now() <= this.personalDeadline(i, this.rules.actionsMs) + 300;
+    return this.phase === 'actions' && this.canAct(i) && (!this.classic || i === this.turn) && this.now() <= this.personalDeadline(i, this.rules.actionsMs) + 300;
   }
   // A counter-offer answers an offer, so it is allowed after time is up too.
   propose(i, raw, parent = null) {
@@ -217,10 +320,14 @@ export class Room {
   }
 
   manage(i, op, s) {
-    const free = this.phase === 'buy' || this.phase === 'auction' || this.mayStart(i);
+    const door = op === 'payJail' || op === 'usePass';
+    // Classic: you settle with the jail before throwing the dice; the rest is done in your own turn.
+    if (this.classic && door !== (this.phase === 'turn')) return;
+    const free = (this.classic && ((door && i === this.turn) || (this.phase === 'actions' && this.g?.players[i].cash < 0))) || this.phase === 'buy' || this.phase === 'auction' || this.mayStart(i);
     if (!this.g || !free || !this.canAct(i)) return;
     const raise = ['mortgage', 'sell', 'raise'].includes(op);
-    if (!raise && this.phase !== 'actions') return;
+    if (!raise && !door && !this.mayStart(i)) return;
+    if (door && !this.classic && this.phase !== 'actions') return;
     if (op === 'raise') { // sell just enough to get out of debt
       if (this.g.players[i].cash >= 0) return;
       for (const d of this.g.liquidate(i)) this.note(d.k, { i, s: d.s });
@@ -238,6 +345,7 @@ export class Room {
   setReady(i, on) {
     if (!this.canAct(i) || !['actions', 'ready'].includes(this.phase)) return;
     if (this.phase === 'ready' && !on) return;
+    if (this.classic && i !== this.turn) return;
     this.seats[i].ready = !!on; this.dirty = true;
   }
   // The game stops at the end of the round once every person at the table wants it.
@@ -255,16 +363,17 @@ export class Room {
   }
   comeBack(i) { if (this.seats[i].auto) { this.seats[i].auto = false; this.note('back', { i }); this.dirty = true; } }
 
+  settleUp() { for (const x of this.g.settle()) this.note(x.bust ? 'bust' : 'forced', { i: x.i, sold: x.sold }); }
+  agreed() { return this.active().length > 0 && this.active().every((i) => this.seats[i].finish); }
+  finishGame(why) { this.setPhase('over', null); this.result = { ranking: this.g.ranking(), why }; }
   endActions() {
-    for (const x of this.g.settle()) this.note(x.bust ? 'bust' : 'forced', { i: x.i, sold: x.sold });
+    this.settleUp();
     this.trades = [];
     const humansLeft = this.humans().length;
     const limit = this.opts.rounds > 0 && this.g.round >= this.opts.rounds;
-    const agreed = this.active().length > 0 && this.active().every((i) => this.seats[i].finish);
+    const agreed = this.agreed();
     if (limit || agreed || !humansLeft || this.g.alive().length < 2) {
-      this.setPhase('over', null);
-      this.result = { ranking: this.g.ranking(), why: agreed && !limit ? 'agreed' : !humansLeft ? 'humans' : this.g.alive().length < 2 ? 'last' : 'rounds' };
-      return;
+      return this.finishGame(agreed && !limit ? 'agreed' : !humansLeft ? 'humans' : this.g.alive().length < 2 ? 'last' : 'rounds');
     }
     this.setPhase('ready', null);
     this.patience = this.now() + this.rules.waitMs;
@@ -282,6 +391,7 @@ export class Room {
     for (const j of this.jobs.filter((x) => x.at <= t)) { this.jobs = this.jobs.filter((x) => x !== j); j.fn(); }
     const due = this.deadline !== null && t >= this.deadline;
 
+    if (this.classic) { this.tickClassic(t, due); return this.flush(); }
     if (this.phase === 'roll') { if (due) this.startBuy(); }
     else if (this.phase === 'buy') { if (due || this.deciders.every((i) => i in this.wants || this.seats[i].auto)) this.endBuy(); }
     else if (this.phase === 'auction') { if (due || this.auctions.every((a) => a.who.every((i) => i in a.bids || this.seats[i].auto))) this.endAuction(); }
@@ -339,8 +449,13 @@ export class Room {
       v.span = this.personalTime(i, ms);
       v.liquid = g.players[i].out ? 0 : g.liquidValue(i);
     }
+    if (this.classic) {
+      v.classic = true; v.turn = this.turn; v.bank = g.bank(); v.span = this.deadline === null ? null : this.deadline - this.began; v.mine = v.left;
+      v.liquid = g.players[i].out ? 0 : g.liquidValue(i);
+    }
     if (this.phase === 'buy') v.buy = { deciders: this.deciders, done: Object.keys(this.wants).map(Number), my: this.wants[i] ?? null };
-    if (this.phase === 'auction') v.auctions = this.auctions.map((a) => ({ s: a.s, who: a.who, done: Object.keys(a.bids).map(Number), my: a.bids[i] ?? null }));
+    if (this.phase === 'auction' && this.classic) v.auctions = this.auctions.map((a) => ({ s: a.s, who: a.who, done: a.out, my: a.out.includes(i) ? 0 : null, top: a.top, by: a.by }));
+    else if (this.phase === 'auction') v.auctions = this.auctions.map((a) => ({ s: a.s, who: a.who, done: Object.keys(a.bids).map(Number), my: a.bids[i] ?? null }));
     if (this.phase === 'ready') {
       v.waiting = this.waiting();
       v.patience = Math.max(0, this.patience - t);
@@ -357,12 +472,13 @@ export class Room {
 
   // ---- messages from a player ----------------------------------------------
   handle(i, m) {
-    this.touched = this.now();
+    this.touched = this.now(); this.seats[i].idle = 0;
     const inLobby = this.phase === 'lobby';
     switch (m.t) {
       case 'opts':
         if (!inLobby || i !== this.host) return;
         if (this.rules.roundOptions.includes(m.rounds)) this.opts.rounds = m.rounds;
+        if (m.mode === 'fast' || m.mode === 'classic') this.opts.mode = m.mode;
         if (m.deal === 0 || m.deal === 3) this.opts.deal = m.deal;
         this.dirty = true; break;
       case 'me': if (m.name) this.seats[i].name = m.name; if (m.country) this.seats[i].country = m.country; this.dirty = true; break;
@@ -373,7 +489,8 @@ export class Room {
         if (inLobby || this.phase === 'over' || !this.g) return;
         if (m.t === 'back') this.comeBack(i);
         else if (m.t === 'buy') this.decide(i, m.yes);
-        else if (m.t === 'bid') this.bid(i, m.amount);
+        else if (m.t === 'bid') { if (this.classic) this.openBid(i, m.amount); else this.bid(i, m.amount); }
+        else if (m.t === 'roll') { if (this.classic) this.throwDice(i); }
         else if (m.t === 'op') this.manage(i, m.op, m.s);
         else if (m.t === 'trade') this.propose(i, m);
         else if (m.t === 'counter') this.counter(i, m);

@@ -21,6 +21,16 @@ export const RULES = {
   offerMs: 20000, // to answer a deal; writing a counter-offer gives a fresh 30 s once
   counterMs: 30000,
   maxCounters: 4,
+  // Classic mode: one player at a time, as in the original.
+  classic: false,
+  turnMs: 20000, // to throw the dice
+  turnBuyMs: 20000,
+  turnActionsMs: 60000,
+  openMs: 10000, // open auction: first bid, then time after each new one
+  rebidMs: 6000,
+  bidStep: 10,
+  bankHouses: 32,
+  bankTowers: 12,
 };
 
 export const JAIL_POS = 10;

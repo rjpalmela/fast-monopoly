@@ -34,6 +34,7 @@ Cada ronda tem estas fases:
 - **Prisão:** até 6 rondas. Sai-se com dupla, com livre-trânsito ou a pagar 50 × rondas em falta. Um preso recebe rendas por inteiro, mas não troca nem constrói.
 - **Dívidas:** quem chega aos negócios abaixo de zero tem mais 10 s. Quem acabar a ronda abaixo de zero vende e hipoteca automaticamente. Se não chegar, vai à falência e as propriedades voltam a ficar livres; quem tinha a receber já recebeu.
 - **Fim:** ao fim das rondas escolhidas (20, 30, 40, 50, 100 ou sem limite; por defeito 50), quando todas as pessoas à mesa quiserem terminar, quando todos os humanos falirem ou quando só restar um jogador. Ganha o maior património.
+- **Modo clássico (opção da mesa):** um jogador de cada vez. Lançar (20 s), comprar (20 s), negócios (60 s). Dupla joga outra vez. O que não se compra vai a leilão aberto a partir de 10. Prisão: 50 antes de lançar, ou 3 tentativas. Banco com 32 casas e 12 torres. Na falência, as propriedades passam para o credor; se a dívida for ao banco, ficam livres. Quem falhar o lançamento duas vezes seguidas fica em automático; a solo, o jogo espera. Regras em `shared/engine.js` (`rules.classic`), fluxo em `server/room.js` (`tickClassic`).
 - **Opção da mesa:** começar com 3 propriedades cada. Desligada por defeito.
 - Não há limite de casas no banco.
 
