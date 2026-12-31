@@ -3,7 +3,7 @@ export const LANG_NAMES = { pt: 'Português', en: 'English', es: 'Español', fr:
 // One row per text, columns in the order of LANGS.
 const T = {
   tagline: ['Todos lançam ao mesmo tempo.', 'Everyone rolls at once.', 'Todos lanzan a la vez.', 'Tout le monde lance en même temps.', 'Alle würfeln gleichzeitig.', 'Tutti tirano insieme.', 'Herkes aynı anda zar atar.'],
-  name: ['O teu nome', 'Your name', 'Tu nombre', 'Ton nom', 'Dein Name', 'Il tuo nome', 'Adın'],
+  name: Array(7).fill('Nickname'),
   board: ['As tuas ruas', 'Your streets', 'Tus calles', 'Tes rues', 'Deine Straßen', 'Le tue strade', 'Sokakların'],
   language: ['Língua', 'Language', 'Idioma', 'Langue', 'Sprache', 'Lingua', 'Dil'],
   create: ['Abrir uma mesa', 'Open a table', 'Abrir una mesa', 'Ouvrir une table', 'Tisch eröffnen', 'Apri un tavolo', 'Masa aç'],
