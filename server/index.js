@@ -49,11 +49,12 @@ wss.on('connection', (ws) => {
   ws.on('error', () => {});
   const send = (m) => { if (ws.readyState === 1) ws.send(JSON.stringify(m)); };
   const index = () => room.seats.indexOf(seat);
-  const enter = (r, i) => {
+  const enter = (r, i, then) => {
     if (room) { const old = index(); if (old >= 0) room.detach(old, send); }
     room = r; seat = r.seats[i];
     r.attach(i, send);
     send({ t: 'joined', code: r.code, token: seat.token });
+    then?.(i);
     r.flush();
   };
 
@@ -71,7 +72,15 @@ wss.on('connection', (ws) => {
       if (rooms.size >= MAX_ROOMS) return send({ t: 'error', k: 'busy' });
       const r = new Room(newCode(), { rules });
       rooms.set(r.code, r);
-      return enter(r, r.addHuman({ name: m.name || '?', country: m.country, token: randomBytes(12).toString('hex') }));
+      return enter(r, r.addHuman({ name: m.name ?? '', country: m.country, token: randomBytes(12).toString('hex') }), (i) => {
+        if (m.opts && typeof m.opts === 'object') r.handle(i, { ...m.opts, t: 'opts' });
+        if (m.solo) r.handle(i, { t: 'start' }); // one click, straight into a game against the computers
+      });
+    }
+    // Is the seat this browser had still there? Asked by the first screen, without sitting down.
+    if (m.t === 'look') {
+      const r = rooms.get(clean(m.code, 5).toUpperCase()); const there = !!r && r.phase !== 'over' && r.seats.some((s) => s?.token && s.token === m.token);
+      return send({ t: 'seat', code: m.code, there });
     }
     if (m.t === 'join') {
       const r = rooms.get(clean(m.code, 5).toUpperCase());
@@ -83,13 +92,14 @@ wss.on('connection', (ws) => {
         return;
       }
       if (m.peek) return send({ t: 'room', phase: r.phase, n: r.seats.length });
-      const i = r.addHuman({ name: m.name || '?', country: m.country, token: randomBytes(12).toString('hex') });
+      const i = r.addHuman({ name: m.name ?? '', country: m.country, token: randomBytes(12).toString('hex') });
       return i < 0 ? send({ t: 'error', k: r.phase === 'lobby' ? 'full' : 'started' }) : enter(r, i);
     }
     if (!room) return;
     const i = index();
     if (i < 0) return;
     try { room.handle(i, m); } catch (e) { console.error('message failed', m.t, e); }
+    if (m.t === 'leave') { room.detach(room.seats.indexOf(seat), send); room.flush(); room = null; seat = null; }
   });
 
   const opened = Date.now();

@@ -16,7 +16,7 @@ No Railway: build `npm run build`, start `node server/index.js`, health check `/
 
 ## Textos para jogadores
 
-- `client/guide.js`: "Como se joga", nas 7 línguas. Atualizar sempre que uma regra mudar.
+- `client/guide.js`: "Como se joga", nas 6 línguas. Atualizar sempre que uma regra mudar.
 - `client/legal.html`: encaminha links antigos para a página de termos. A página de termos e privacidade é uma só para todos os jogos You+3: https://youplus3.com/pt/terms/ (`terms.mjs` no repositório youplus3-com). Atualizar se o jogo passar a guardar mais dados.
 
 ## Regras
@@ -41,7 +41,7 @@ Os tempos e valores estão em `shared/board.js` (`RULES`).
 
 ## Uma mesa, várias versões
 
-O servidor só conhece números de casas e valores base. `client/packs.js` dá a cada país as ruas, as estações, a moeda e o câmbio fixo; `client/i18n.js` tem os textos nas 7 línguas. O país vem do fuso horário do dispositivo e pode ser trocado antes de começar.
+O servidor só conhece números de casas e valores base. `client/packs.js` dá a cada país as ruas, as estações, a moeda e o câmbio fixo; `client/i18n.js` tem os textos nas 6 línguas. O país vem do fuso horário do dispositivo e pode ser trocado antes de começar.
 
 ## Código
 
@@ -51,3 +51,7 @@ O servidor só conhece números de casas e valores base. `client/packs.js` dá a
 - `client/music.js`: música de fundo, composta em tempo real; o volume é `level`
 - `client/demo.js`: a partida entre 4 AIs que se vê atrás do ecrã inicial; corre no browser, sem servidor
 - `client/scene.js`: mesa 3D (Three.js); `client/textures.js`: tudo o que é desenhado
+
+## Línguas, menu e som
+
+Português, inglês, espanhol, francês, alemão e italiano, nas colunas de `client/i18n.js`. O botão You+3, o menu, o nickname e os níveis de música e efeitos vêm de `client/you3.js`, igual em todos os jogos You+3: muda-se no repositório youplus3-com e corre-se lá `node tools/share.mjs`.

@@ -59,9 +59,10 @@ export class Music {
   }
   fill(until) { while (this.next < until) { this.playBar(this.next); this.next += BAR; } }
   start() {
-    if (this.timer) return;
-    const t = this.ctx.currentTime; if (this.next < t + 0.1) this.next = t + 0.1;
-    this.gain.gain.cancelScheduledValues(t); this.gain.gain.setTargetAtTime(this.level, t, 1.8);
+    const t = this.ctx.currentTime; const level = this.level * (this.volume ?? 1);
+    if (this.timer) return void this.gain.gain.setTargetAtTime(level, t, 0.08);
+    if (this.next < t + 0.1) this.next = t + 0.1;
+    this.gain.gain.cancelScheduledValues(t); this.gain.gain.setTargetAtTime(level, t, 1.8);
     const go = () => { if (this.next < this.ctx.currentTime) this.next = this.ctx.currentTime + 0.1; this.fill(this.ctx.currentTime + BAR + 1); };
     go(); this.timer = setInterval(go, 1000);
   }

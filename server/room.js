@@ -28,9 +28,20 @@ export class Room {
   }
   attach(i, send) { this.seats[i].send = send; this.touched = this.now(); this.dirty = true; }
   detach(i, send) { if (this.seats[i]?.send === send) { this.seats[i].send = null; this.touched = this.now(); this.dirty = true; } }
-  leaveLobby(i) {
-    if (this.phase !== 'lobby') return;
-    this.seats.splice(i, 1); this.dirty = true;
+  // Gone for good. In the lobby the seat is free again; in a game one of the computers takes it at once.
+  leave(i) {
+    const s = this.seats[i]; this.dirty = true;
+    if (this.phase === 'lobby') return void this.seats.splice(i, 1);
+    s.token = null; if (this.phase === 'over' || this.g.players[i].out) return;
+    this.note('left', { i });
+    Object.assign(s, { ai: AI_KINDS.find((k) => !this.seats.some((x) => x.ai === k)) ?? 'dealer', name: '', country: null, send: null, auto: false, ready: false, finish: false });
+    if (this.phase === 'turn' && i === this.turn) { this.deadline = this.now() + 900; this.aiManage(i); }
+    else if (this.phase === 'buy' && this.deciders.includes(i) && !(i in this.wants)) this.later(900, () => this.decide(i, ai.wantsToBuy(this.g, i, s.ai)));
+    else if (this.phase === 'auction' && this.classic) this.nudge();
+    else if (this.phase === 'auction') { const a = this.auctions.find((x) => x.who.includes(i) && !(i in x.bids)); if (a) this.later(900, () => this.bid(i, ai.bid(this.g, i, s.ai, a.s))); }
+    else if (this.phase === 'actions' && (!this.classic || i === this.turn)) this.later(900, () => this.aiTurn(i));
+    // An offer to someone who is no longer there gets the computer's answer.
+    for (const x of this.trades) if (x.to === i) this.later(1200, () => this.aiAnswer(i, x.id));
   }
   // The first connected person runs the lobby, so it never gets stuck.
   get classic() { return this.opts.mode === 'classic'; }
@@ -481,7 +492,8 @@ export class Room {
         if (m.mode === 'fast' || m.mode === 'classic') this.opts.mode = m.mode;
         if (m.deal === 0 || m.deal === 3) this.opts.deal = m.deal;
         this.dirty = true; break;
-      case 'me': if (m.name) this.seats[i].name = m.name; if (m.country) this.seats[i].country = m.country; this.dirty = true; break;
+      case 'leave': this.leave(i); break;
+      case 'me': this.seats[i].name = m.name ?? this.seats[i].name; if (m.country) this.seats[i].country = m.country; this.dirty = true; break;
       case 'start': if (i === this.host) this.start(); break;
       case 'rematch': this.rematch(); break;
       case 'say': if (!inLobby) this.say(i, m.phrase, m.s); break;

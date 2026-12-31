@@ -2,7 +2,7 @@
 @import '@fontsource/barlow-condensed/latin-500.css'; @import '@fontsource/barlow-condensed/latin-600.css'; @import '@fontsource/barlow-condensed/latin-700.css';
 @import '@fontsource/barlow-condensed/latin-ext-500.css'; @import '@fontsource/barlow-condensed/latin-ext-600.css'; @import '@fontsource/barlow-condensed/latin-ext-700.css';
 @import '@fontsource/young-serif/latin-400.css'; @import '@fontsource/young-serif/latin-ext-400.css';
-:root{--ink:#14283a;--night:#0f1e2a;--panel:rgba(15,30,42,.93);--line:rgba(255,255,255,.14);--paper:#f4f6f1;--text:#eef3f4;--dim:#a9bac3;--go:#ffcf33;--bad:#ff8a7a;--good:#6fdfae;--l:max(12px,env(safe-area-inset-left));--r:max(12px,env(safe-area-inset-right));--b:max(10px,env(safe-area-inset-bottom));--t:max(8px,env(safe-area-inset-top))}
+:root{--ink:#14283a;--night:#0f1e2a;--panel:rgba(15,30,42,.93);--line:rgba(255,255,255,.14);--paper:#f4f6f1;--text:#eef3f4;--dim:#a9bac3;--go:#ffc72e;--bad:#ff8a7a;--good:#6fdfae;--l:max(12px,env(safe-area-inset-left));--r:max(12px,env(safe-area-inset-right));--b:max(10px,env(safe-area-inset-bottom));--t:max(8px,env(safe-area-inset-top))}
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;overflow:hidden;background:#0d1720;color:var(--text);font:400 15px/1.35 Barlow,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;overscroll-behavior:none}
 canvas#table{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
@@ -100,7 +100,6 @@ button:disabled{opacity:.4;cursor:default}button.on{background:var(--paper);colo
 .helprow{display:flex;align-items:center;justify-content:space-between;gap:14px;font-size:14px}.helprow button.new{border-color:var(--go);color:var(--go)}
 .tip{position:absolute;left:50%;bottom:calc(var(--b) + 76px);transform:translateX(-50%);max-width:min(440px,44vw);background:var(--paper);color:var(--ink);border-radius:10px;padding:9px 14px;font-weight:600;text-align:center;box-shadow:0 4px 18px rgba(0,0,0,.45)}
 #rotate{display:none;position:fixed;inset:0;background:#0d1720;place-items:center;text-align:center;font:400 26px/1.2 "Young Serif",serif;padding:30px;z-index:20}
-@media (orientation:portrait) and (max-width:700px){#rotate{display:grid}}
 .step{gap:4px}.panel:has(.foot){width:min(450px,56vw)}.foot .step{flex-wrap:nowrap}
 @media (max-height:480px){
  body{font-size:14px}.form{padding:12px;gap:8px}.home{align-items:start;padding-top:max(12px,var(--t))}.brand{align-self:center}
@@ -131,4 +130,17 @@ button:disabled{opacity:.4;cursor:default}button.on{background:var(--paper);colo
 @media (max-height:480px){.mini.mort{border-left-color:transparent;background-size:12px 100%}.mtag{font-size:12px;padding:2px 5px;margin:2px 0}.later{font-size:13px}}
 @media (prefers-reduced-motion:reduce){.mid canvas,.pie.beat,.cash.owed{animation:none}}
 /* back to youplus3.com, where all the games are */
-.home>.hub{position:absolute;left:calc(var(--l) + 3vw);top:max(14px,var(--t));display:flex;align-items:center;gap:8px;height:40px;padding:0 14px 0 11px;border-radius:9px;background:rgba(13,23,32,.8);color:inherit;font-weight:700;font-size:16px;text-decoration:none}.home>.hub:hover{background:#0D1720}.home>.hub svg{width:20px;height:20px;fill:currentColor;stroke:none}
+
+/* ---- first screen: the two ways to play ---- */
+.big{display:grid;gap:3px;align-content:center;justify-items:center;min-height:62px;font-size:18px;text-align:center}.big small{font-weight:400;font-size:13px;opacity:.8}
+@media (max-height:480px){.big{min-height:52px;font-size:17px}}
+.three>:last-child{grid-column:1/3}
+/* ---- the You+3 button, and the first screen held upright ---- */
+#ui you3-button,#ui you3-more{pointer-events:auto}.hub{position:absolute;left:calc(var(--l) + 3vw);top:max(14px,var(--t));z-index:2}.top>you3-button{flex:none}
+.title{display:flex;align-items:center;gap:12px}.title h2{flex:1}.lobby .self{align-items:end}.end .two+you3-more{margin-top:6px}
+@media (max-height:480px){.lobby>.title{grid-column:1/3}}
+@media (orientation:portrait) and (max-width:700px){
+ .playing #rotate{display:grid}
+ .home{grid-template-columns:minmax(0,1fr);align-content:start;gap:18px;padding:max(14px,var(--t)) max(16px,var(--r)) max(18px,var(--b)) max(16px,var(--l));background:linear-gradient(180deg,rgba(18,15,34,.25),rgba(18,15,34,.85) 45%)}
+ .hub{left:max(16px,var(--l))}.home>.brand{padding-top:64px;align-self:start}.brand p{padding-top:10px}.home:has(.lobby) .brand{display:none}.form{padding:14px}.big{min-height:60px;font-size:17px;padding:8px}
+}

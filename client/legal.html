@@ -1,5 +1,5 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Terms and privacy · You+3</title><meta name="robots" content="noindex"><link rel="canonical" href="https://youplus3.com/terms/">
 <script>/* The terms and privacy of every game are one page, on youplus3.com (terms.mjs in the youplus3-com repository). This keeps old links working. */
-let s;try{s=localStorage.getItem('lang')}catch{}const h=/^#(en|pt)-(\w+)$/.exec(location.hash),l=h?h[1]:new URLSearchParams(location.search).get('lang')||s||navigator.language||'en';location.replace('https://youplus3.com/'+(l.toLowerCase().startsWith('pt')?'pt/':'')+'terms/'+(h?'#'+h[2]:''))</script>
+let s;try{s=JSON.parse(localStorage.getItem('you3')||'{}').lang}catch{}const h=/^#([a-z]{2})-(\w+)$/.exec(location.hash),l=(h?h[1]:new URLSearchParams(location.search).get('lang')||s||navigator.language||'en').slice(0,2).toLowerCase();location.replace('https://youplus3.com/'+(/^(pt|fr|de|es|it)$/.test(l)?l+'/':'')+'terms/'+(h?'#'+h[2]:''))</script>
 <noscript><meta http-equiv="refresh" content="0;url=https://youplus3.com/terms/"></noscript></head><body><p><a href="https://youplus3.com/terms/">Terms and privacy</a> · <a href="https://youplus3.com/pt/terms/">Termos e privacidade</a></p></body></html>
