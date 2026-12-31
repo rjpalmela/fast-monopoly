@@ -455,7 +455,7 @@ const guidePage = () => h('div', { class: 'end', k: 'guide', onclick: (e) => { i
   h('div', { class: 'head' }, h('h2', {}, t('how')), h('button', { class: 'x', 'aria-label': t('close'), onclick: closeGuide }, '×')),
   h('div', { class: 'cards' }, GUIDE[lang].map(([a, b], n) => h('section', { k: n }, h('h3', {}, a), h('p', {}, b.replace('{m}', fmt(RULES.jailFee)))))),
   h('p', { class: 'small' }, legalLink())));
-const legalLink = () => h('a', { href: `/legal.html?lang=${lang}`, target: '_blank', rel: 'noopener' }, t('legal'));
+const legalLink = () => h('a', { href: `https://youplus3.com/${lang === 'pt' ? 'pt/' : ''}terms/`, target: '_blank', rel: 'noopener' }, t('legal'));
 const helpRow = () => h('div', { class: 'helprow' }, h('button', { type: 'button', class: store.get('guide') ? null : 'new', onclick: openGuide }, t('how')), legalLink());
 // Three tips in a player's first game, each shown until its phase is over.
 let tipsSeen = (store.get('tips') ?? '').split(',').filter(Boolean); let tipNow = null;

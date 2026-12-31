@@ -17,8 +17,7 @@ No Railway: build `npm run build`, start `node server/index.js`, health check `/
 ## Textos para jogadores
 
 - `client/guide.js`: "Como se joga", nas 7 línguas. Atualizar sempre que uma regra mudar.
-- `client/legal.html`: termos e privacidade, em português e inglês. Atualizar se o jogo passar a guardar mais dados.
-- `CONTACT_NAME` e `CONTACT_EMAIL` (variáveis no Railway): contactos mostrados nessa página.
+- `client/legal.html`: encaminha links antigos para a página de termos. A página de termos e privacidade é uma só para todos os jogos You+3: https://youplus3.com/pt/terms/ (`terms.mjs` no repositório youplus3-com). Atualizar se o jogo passar a guardar mais dados.
 
 ## Regras
 

@@ -25,11 +25,6 @@ function newCode() {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/health') { res.end('ok'); return; }
-  if (url.pathname === '/api/config') {
-    // Shown on the terms and privacy page.
-    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-cache' });
-    return void res.end(JSON.stringify({ contact: { name: process.env.CONTACT_NAME || '', email: process.env.CONTACT_EMAIL || '' } }));
-  }
   let rel;
   try { rel = path.normalize(decodeURIComponent(url.pathname)); } catch { res.writeHead(400).end(); return; }
   let file = path.join(DIST, rel);
