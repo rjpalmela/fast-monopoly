@@ -39,7 +39,7 @@ export const you3 = {
   on(fn) { heard.add(fn); return () => heard.delete(fn); },
   set(part) { const p = valid(part); if (change(p)) tell({ set: p }); },
   /** game; old: settings this game kept before they were shared; busy(): in the middle of a game;
-   *  how(), full(), leave: { text, note, run }, extra: [{ text, run }], as functions read each time the menu opens; open(yes): the menu opened or closed. */
+   *  how(), full(), leave: { text, note, run }, extra: [{ text, run, stay }] (stay: the menu stays open), as functions read each time the menu opens; open(yes): the menu opened or closed. */
   init(options) {
     opt = options; mine = { ...valid(options.old), ...valid(store.get()) };
     const came = arrive(); Object.assign(mine, came); store.set(mine); share(came); return you3;
@@ -114,13 +114,13 @@ function level(k, d) {
 }
 function openMenu() {
   if (dialog?.open) return; const host = el('div'); const root = shade(host); const g = GAMES[opt.game]; const busy = !!opt.busy?.();
-  const act = (text, run, cls) => el('button', { type: 'button', class: cls, onclick: () => { d.close(); run(); } }, text);
+  const act = (text, run, cls, stay) => el('button', { type: 'button', class: cls, onclick: () => { if (stay) { run(); fill(); } else { d.close(); run(); } } }, text);
   const fill = () => {
     const leave = opt.leave?.(); const how = opt.how; const full = opt.full && document.fullscreenEnabled;
     d.replaceChildren(el('div', { class: 'head', style: `--c:${g.c};--on:${g.on}` }, draw(MARK), el('b', {}, 'You+3'), el('span', {}, g.name), el('button', { type: 'button', class: 'x', 'aria-label': t('close'), onclick: () => d.close() }, icon('M6 6l12 12M18 6L6 18'))),
       el('div', { class: 'body' }, busy ? el('div', { class: 'acts' }, act(t('go'), () => {}, 'main'), leave ? act(leave.text, leave.run) : null) : null, busy && leave?.note ? el('p', { class: 'note' }, leave.note) : null,
         el('div', { class: 'set' }, busy ? null : [el('label', {}, 'Nickname', nickInput()), el('label', {}, t('lang'), langSelect())], level('music', NOTE), level('fx', LOUD)), busy ? null : el('p', { class: 'note' }, t('shared')),
-        el('div', { class: 'acts' }, how ? act(t('how'), how) : null, full ? act(t('full'), opt.full) : null, (opt.extra?.() ?? []).map((x) => act(x.text, x.run)), !busy && leave ? act(leave.text, leave.run) : null),
+        el('div', { class: 'acts' }, how ? act(t('how'), how) : null, full ? act(t('full'), opt.full) : null, (opt.extra?.() ?? []).map((x) => act(x.text, x.run, '', x.stay)), !busy && leave ? act(leave.text, leave.run) : null),
         busy ? null : el('div', {}, el('h2', {}, t('more')), tiles()), el('div', { class: 'foot' }, busy ? null : el('a', { href: homeUrl() }, t('all')), el('a', { href: termsUrl(), target: '_blank', rel: 'noopener' }, t('terms')))));
     d.setAttribute('aria-label', t('menu'));
   };
